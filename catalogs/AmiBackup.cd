@@ -1,0 +1,408 @@
+## AmiBackup.cd - catalog description (single source of truth for the
+## window's translatable strings).  CatComp/FlexCat-compatible.
+##
+## Generate the C header:   python3 support/gencat.py header AmiBackup.cd ../src/amibackup_strings.h
+## Make a translation tmpl:  python3 support/gencat.py ct AmiBackup.cd deutsch.ct deutsch
+## Compile a .catalog:        python3 support/gencat.py catalog AmiBackup.cd deutsch.ct AmiBackup.catalog
+##
+## RULES FOR EDITORS:
+##   * Append new messages at the END of the file, never insert in the
+##     middle - ids are positional and must stay stable for existing catalogs.
+##   * Keep printf-style %-placeholders identical in translations (same
+##     count and order; %% is a literal percent sign).
+##   * Button strings of requesters keep their "|" separators.
+##   * Shell (CLI) messages and the job log are English only for now.
+##
+#language english
+#version 1
+#name AmiBackup
+;
+MSG_OK
+OK
+;
+MSG_ASK_YESNO
+Yes|No
+;
+MSG_FULL
+Full
+;
+MSG_INCREMENTAL
+Incremental
+;
+MSG_FILES
+files
+;
+MSG_WELCOME
+Welcome. Make a job with New, then run a full backup.
+;
+;--------------------------------------------------------------------------
+; main window
+;--------------------------------------------------------------------------
+MSG_MAIN_JOBS
+Backup jobs
+;
+MSG_BTN_NEW
+New...
+;
+MSG_BTN_EDIT
+Edit...
+;
+MSG_BTN_DELETE
+Delete
+;
+MSG_BTN_FULL
+Full backup
+;
+MSG_BTN_INCR
+Incremental
+;
+MSG_BTN_RESTORE
+Restore...
+;
+MSG_BTN_VERIFY
+Verify
+;
+MSG_BTN_PRUNE
+Prune
+;
+MSG_BTN_SCHED
+Scheduler
+;
+MSG_BTN_ABOUT
+About
+;
+MSG_BTN_STOP
+Stop
+;
+MSG_INFO_DEST
+Destination: %s
+;
+MSG_INFO_SOURCE
+Source: %s
+;
+MSG_INFO_SOURCES
+%ld sources: %s, ...
+;
+MSG_INFO_LAST
+Last backup: %s (%s)
+;
+MSG_INFO_COUNT
+%ld backups in %ld sets
+;
+MSG_INFO_NONE
+No backup yet
+;
+MSG_INFO_NODEST
+Destination not available
+;
+MSG_INFO_NEXT
+Next scheduled run: %s
+;
+MSG_INFO_MANUAL
+Not scheduled (manual backups only)
+;
+MSG_INFO_NOJOBS
+No jobs yet: press New...
+;
+MSG_STATUS_PICKJOB
+Select a job first.
+;
+MSG_STATUS_PROGRESS
+%lu files, %s - %s
+;
+MSG_STATUS_SCHED_ON
+The scheduler is running.
+;
+MSG_STATUS_SCHED_OFF
+The scheduler is not running: scheduled jobs only run while it does.
+;
+MSG_LOG_WARNING
+Warning:
+;
+MSG_LOG_ERROR
+Error:
+;
+MSG_DONE_OK
+Finished.
+;
+MSG_DONE_WARN
+Finished with %lu warning(s) - see the log.
+;
+MSG_DONE_ERR
+Not completed: %lu warning(s), %lu error(s) - see the log.
+;
+MSG_ASK_DELETE
+Delete the job "%s"?\n\nIts backups at the destination are not deleted.
+;
+MSG_ASK_PRUNE
+Delete all but the newest %ld backup sets\n(a full backup and its incrementals) now?
+;
+MSG_PRUNE_KEEPALL
+"Keep full sets" is 0 for this job:\nall backups are kept.
+;
+MSG_PRUNED
+%ld set(s) deleted.
+;
+MSG_ERR_LOADJOB
+The job settings cannot be read.
+;
+MSG_ERR_DELETE
+The job file cannot be deleted.
+;
+MSG_ERR_SCHED
+The scheduler could not be started.
+;
+MSG_ABOUT
+%s\nBuilt %s\n\nFull and incremental backups with its own catalog\n(no Archive bits), restore to any date, pruning.\n\nDirector: John Hertell - chucky@thegang.nu\nCode: Claude Code (Anthropic)\n\nFree software, MIT licence.
+;
+;--------------------------------------------------------------------------
+; job editor
+;--------------------------------------------------------------------------
+MSG_TITLE_NEW
+New backup job
+;
+MSG_TITLE_EDIT
+Edit backup job
+;
+MSG_ED_NAME
+Name
+;
+MSG_ED_DEST
+Destination
+;
+MSG_BTN_PICK
+Pick...
+;
+MSG_ED_SOURCES
+What to back up
+;
+MSG_BTN_ADD
+Add...
+;
+MSG_BTN_REMOVE
+Remove
+;
+MSG_BTN_SELECT
+Select...
+;
+MSG_ED_PATTERN
+Skip names
+;
+MSG_ED_MAXKB
+Skip over KB
+;
+MSG_ED_XPK
+Compression
+;
+MSG_XPK_NONE
+None
+;
+MSG_ED_SPLIT
+Split at MB
+;
+MSG_ED_CHECK
+Compare contents of unchanged files
+;
+MSG_ED_SCHED
+Run on a schedule
+;
+MSG_ED_TIME
+At (HH:MM)
+;
+MSG_DAY_MON
+Mo
+;
+MSG_DAY_TUE
+Tu
+;
+MSG_DAY_WED
+We
+;
+MSG_DAY_THU
+Th
+;
+MSG_DAY_FRI
+Fr
+;
+MSG_DAY_SAT
+Sa
+;
+MSG_DAY_SUN
+Su
+;
+MSG_ED_FULLEVERY
+Full every
+;
+MSG_ED_FULLDAY
+Full on
+;
+MSG_FULLDAY_ANY
+Any day
+;
+MSG_ED_KEEP
+Keep full sets
+;
+MSG_ED_CATCHUP
+Catch up missed runs
+;
+MSG_ED_TYPES
+Skip file types (DataTypes):
+;
+MSG_DT_PICTURE
+Pictures
+;
+MSG_DT_SOUND
+Sounds
+;
+MSG_DT_MUSIC
+Music
+;
+MSG_DT_ANIMATION
+Anims
+;
+MSG_DT_MOVIE
+Movies
+;
+MSG_DT_TEXT
+Text
+;
+MSG_DT_DOCUMENT
+Documents
+;
+MSG_DT_INSTRUMENT
+Instruments
+;
+MSG_DT_SYSTEM
+System
+;
+MSG_BTN_SAVE
+Save
+;
+MSG_BTN_CANCEL
+Cancel
+;
+MSG_ASL_DEST
+Destination for the backups
+;
+MSG_ASL_SOURCE
+Directory or volume to back up
+;
+MSG_ERR_TIME
+The time must be HH:MM, like 03:00.
+;
+MSG_ERR_NAME
+The name must be 1-30 characters,\nwithout / : * ? # or quotes.
+;
+MSG_ERR_DEST
+Give a destination.
+;
+MSG_ERR_NOSRC
+Add at least one directory or volume to back up.
+;
+MSG_ERR_EXISTS
+A job with that name exists already.
+;
+MSG_ERR_SAVE
+The job cannot be saved (ENVARC:AmiBackup).
+;
+;--------------------------------------------------------------------------
+; browser
+;--------------------------------------------------------------------------
+MSG_TITLE_SELECT
+What to back up
+;
+MSG_TITLE_MARK
+What to restore
+;
+MSG_BROWSE_SOURCES
+(sources)
+;
+MSG_BROWSE_LEGEND
+[+]/[-] set here  (+)/(-) inherited  (*) only parts.  Double-click opens.
+;
+MSG_BTN_PARENT
+Parent
+;
+MSG_BTN_OPEN
+Open
+;
+MSG_BTN_INCLUDE
+Include
+;
+MSG_BTN_EXCLUDE
+Exclude
+;
+MSG_BTN_CLEAR
+Inherit
+;
+MSG_BTN_ALL
+All
+;
+MSG_BTN_NONE
+None
+;
+MSG_BTN_DONE
+Done
+;
+;--------------------------------------------------------------------------
+; restore window
+;--------------------------------------------------------------------------
+MSG_TITLE_RESTORE
+Restore from %s
+;
+MSG_RESTORE_BACKUPS
+Backups (newest first)
+;
+MSG_RESTORE_PICK
+Everything in the selected backup is restored.
+;
+MSG_RESTORE_MARKED_ALL
+Everything, except what you marked (%ld marks).
+;
+MSG_RESTORE_MARKED
+Only what you marked (%ld marks).
+;
+MSG_BTN_FILES
+Files...
+;
+MSG_RESTORE_TARGET
+Restore to
+;
+MSG_TARGET_ORIGINAL
+The original places
+;
+MSG_TARGET_DIR
+This directory:
+;
+MSG_RESTORE_TO
+Directory
+;
+MSG_RESTORE_OVERWRITE
+Existing files
+;
+MSG_OW_NEVER
+Keep them
+;
+MSG_OW_OLDER
+Replace if older
+;
+MSG_OW_ALWAYS
+Replace them
+;
+MSG_BTN_CHECK
+Check first
+;
+MSG_BTN_CLOSE
+Close
+;
+MSG_ASL_TARGET
+Restore into
+;
+MSG_ASK_ORIGINAL
+Restore into the original places?\nFiles there are handled as "Existing files" says.
+;
+MSG_ERR_NOBACKUPS
+This job has no backups yet, or its\ndestination is not available.
+;
+MSG_BTN_DORESTORE
+Restore

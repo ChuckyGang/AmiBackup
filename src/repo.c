@@ -1,0 +1,236 @@
+/*
+ * repo.c - the backups in a job directory: listing, cleaning up after
+ * interrupted runs, deleting sets (pruning).
+ */
+#include "ab.h"
+
+/* "YYYYMMDD-HHMMSS-X" followed by ext; returns the type letter or 0. */
+static UBYTE stamp_name(const char *name, const char *ext, char *stamp)
+{
+    ULONG i, el = ext[0] == '#' ? 4 : strlen(ext);
+    if (strlen(name) != 17 + el) return 0;
+    for (i = 0; i < 15; i++) {
+        if (i == 8) { if (name[i] != '-') return 0; }
+        else if (name[i] < '0' || name[i] > '9') return 0;
+    }
+    if (name[15] != '-' || (name[16] != 'F' && name[16] != 'I')) return 0;
+    if (ext[0] == '#') {                          /* ".NNN" */
+        if (name[17] != '.') return 0;
+        for (i = 18; i < 21; i++) if (name[i] < '0' || name[i] > '9') return 0;
+    } else if (ab_stricmp(name + 17, ext)) {
+        return 0;
+    }
+    if (stamp) { memcpy(stamp, name, 15); stamp[15] = 0; }
+    return (UBYTE)name[16];
+}
+
+/* ---- a growing list of names ------------------------------------------ */
+typedef struct { char (*n)[32]; ULONG *size; LONG count, max; } Names;
+
+static BOOL names_add(Names *l, const char *name, ULONG size)
+{
+    if (l->count == l->max) {
+        LONG nm = l->max ? l->max * 2 : 64;
+        char (*nn)[32] = mem_alloc(32 * (ULONG)nm);
+        ULONG *ns = (ULONG *)mem_alloc(sizeof(ULONG) * (ULONG)nm);
+        if (!nn || !ns) { if (nn) mem_free(nn); if (ns) mem_free(ns); return FALSE; }
+        if (l->n) { memcpy(nn, l->n, 32 * (ULONG)l->count); memcpy(ns, l->size, sizeof(ULONG) * (ULONG)l->count); mem_free(l->n); mem_free(l->size); }
+        l->n = nn; l->size = ns; l->max = nm;
+    }
+    ab_strlcpy(l->n[l->count], name, 32);
+    l->size[l->count] = size;
+    l->count++;
+    return TRUE;
+}
+
+static void names_free(Names *l)
+{
+    if (l->n) mem_free(l->n);
+    if (l->size) mem_free(l->size);
+    memset(l, 0, sizeof(*l));
+}
+
+static BOOL names_fn(void *ud, const PInfo *pi)
+{
+    if (pi->type == REC_FILE && strlen(pi->name) < 32) names_add((Names *)ud, pi->name, pi->size);
+    return TRUE;
+}
+
+static BOOL scan_names(const char *jobdir, Names *l)
+{
+    memset(l, 0, sizeof(*l));
+    return plat_scandir(jobdir, names_fn, l) == 0;
+}
+
+/* ---- listing --------------------------------------------------------- */
+void repo_free(BakList *l)
+{
+    if (l->b) mem_free(l->b);
+    memset(l, 0, sizeof(*l));
+}
+
+void repo_catpath(const char *jobdir, const BakInfo *b, char *buf, ULONG size)
+{
+    char n[32];
+    snprintf(n, sizeof(n), "%s-%c.cat", b->stamp, b->type);
+    ab_join(buf, size, jobdir, n);
+}
+
+BOOL repo_list(const char *jobdir, BakList *l, BOOL sizes)
+{
+    Names names;
+    LONG i, k;
+    CatHdr *h;
+    memset(l, 0, sizeof(*l));
+    if (!scan_names(jobdir, &names)) return FALSE;
+    h = (CatHdr *)mem_alloc(sizeof(CatHdr));
+    if (!h) { names_free(&names); return FALSE; }
+    for (i = 0; i < names.count; i++) {
+        char stamp[AB_STAMPLEN], path[AB_PATHLEN];
+        UBYTE t = stamp_name(names.n[i], ".cat", stamp);
+        BakInfo *b;
+        ULONG count;
+        if (!t) continue;
+        ab_join(path, sizeof(path), jobdir, names.n[i]);
+        if (!cat_peek(path, h, &count) || strcmp(h->stamp, stamp) || h->type != t) continue;
+        if (l->n == l->max) {
+            LONG nm = l->max ? l->max * 2 : 32;
+            BakInfo *nb = (BakInfo *)mem_alloc(sizeof(BakInfo) * (ULONG)nm);
+            if (!nb) break;
+            if (l->b) { memcpy(nb, l->b, sizeof(BakInfo) * (ULONG)l->n); mem_free(l->b); }
+            l->b = nb; l->max = nm;
+        }
+        b = &l->b[l->n++];
+        memset(b, 0, sizeof(*b));
+        ab_strlcpy(b->stamp, stamp, sizeof(b->stamp));
+        ab_strlcpy(b->setstamp, h->setstamp, sizeof(b->setstamp));
+        b->type = t;
+        b->start = h->start;
+        b->files = count;
+    }
+    mem_free(h);
+    for (i = 1; i < l->n; i++)                       /* oldest first */
+        for (k = i; k > 0 && strcmp(l->b[k - 1].stamp, l->b[k].stamp) > 0; k--) {
+            BakInfo t = l->b[k]; l->b[k] = l->b[k - 1]; l->b[k - 1] = t;
+        }
+    if (sizes)
+        for (i = 0; i < names.count; i++) {
+            char stamp[AB_STAMPLEN];
+            UBYTE t = stamp_name(names.n[i], "#", stamp);
+            if (!t) continue;
+            for (k = 0; k < l->n; k++)
+                if (l->b[k].type == t && !strcmp(l->b[k].stamp, stamp)) {
+                    l->b[k].kb += (names.size[i] + 1023) / 1024;
+                    l->b[k].vols++;
+                }
+        }
+    names_free(&names);
+    return TRUE;
+}
+
+LONG repo_find(const BakList *l, const ABDate *when)
+{
+    LONG i;
+    if (!when) return l->n - 1;
+    for (i = l->n - 1; i >= 0; i--)
+        if (ab_datecmp(&l->b[i].start, when) <= 0) return i;
+    return -1;
+}
+
+LONG repo_find_stamp(const BakList *l, const char *stamp)
+{
+    LONG i;
+    for (i = 0; i < l->n; i++)
+        if (!strcmp(l->b[i].stamp, stamp) || !ab_strnicmp(l->b[i].stamp, stamp, strlen(stamp))) return i;
+    return -1;
+}
+
+/* ---- cleaning up ---------------------------------------------------- */
+static BOOL has_cat(const Names *n, const char *stamp, UBYTE t)
+{
+    char want[32];
+    LONG i;
+    snprintf(want, sizeof(want), "%s-%c.cat", stamp, t);
+    for (i = 0; i < n->count; i++) if (!ab_stricmp(n->n[i], want)) return TRUE;
+    return FALSE;
+}
+
+LONG repo_cleanup(const char *jobdir, Report *rep)
+{
+    Names n;
+    LONG i, deleted = 0;
+    if (!scan_names(jobdir, &n)) return 0;
+    for (i = 0; i < n.count; i++) {
+        char stamp[AB_STAMPLEN], path[AB_PATHLEN];
+        UBYTE t = stamp_name(n.n[i], "#", stamp);
+        BOOL kill = FALSE;
+        if (t) kill = !has_cat(&n, stamp, t);
+        else if (stamp_name(n.n[i], ".cat.tmp", stamp)) kill = TRUE;
+        if (!kill) continue;
+        ab_join(path, sizeof(path), jobdir, n.n[i]);
+        if (plat_delete(path)) deleted++;
+        else rep_msg(rep, RL_WARN, "Cannot delete %s", path);
+    }
+    if (deleted) rep_msg(rep, RL_INFO, "Deleted %ld file(s) of an interrupted backup", deleted);
+    names_free(&n);
+    return deleted;
+}
+
+/* ---- deleting sets --------------------------------------------------- */
+BOOL repo_delete_set(const char *jobdir, const char *setstamp, Report *rep)
+{
+    BakList l;
+    Names n;
+    LONG i, k;
+    BOOL ok = TRUE;
+    if (!repo_list(jobdir, &l, FALSE)) return FALSE;
+    if (!scan_names(jobdir, &n)) { repo_free(&l); return FALSE; }
+    for (i = l.n - 1; i >= 0; i--) {                 /* newest first */
+        char path[AB_PATHLEN];
+        if (strcmp(l.b[i].setstamp, setstamp)) continue;
+        repo_catpath(jobdir, &l.b[i], path, sizeof(path));
+        if (!plat_delete(path)) {                     /* catalog first: then it is gone */
+            rep_msg(rep, RL_ERROR, "Cannot delete %s", path);
+            ok = FALSE;
+            continue;
+        }
+        for (k = 0; k < n.count; k++) {
+            char stamp[AB_STAMPLEN];
+            UBYTE t = stamp_name(n.n[k], "#", stamp);
+            if (t != l.b[i].type || strcmp(stamp, l.b[i].stamp)) continue;
+            ab_join(path, sizeof(path), jobdir, n.n[k]);
+            if (!plat_delete(path)) { rep_msg(rep, RL_WARN, "Cannot delete %s", path); ok = FALSE; }
+        }
+    }
+    names_free(&n);
+    repo_free(&l);
+    return ok;
+}
+
+LONG repo_prune(const char *jobdir, LONG keep, Report *rep)
+{
+    BakList l;
+    char (*sets)[AB_STAMPLEN];
+    LONG i, k, nsets = 0, deleted = 0;
+    if (keep <= 0 || !repo_list(jobdir, &l, FALSE)) return 0;
+    sets = mem_alloc(AB_STAMPLEN * (ULONG)(l.n + 1));
+    if (!sets) { repo_free(&l); return 0; }
+    for (i = 0; i < l.n; i++) {                       /* distinct sets, oldest first */
+        for (k = 0; k < nsets; k++) if (!strcmp(sets[k], l.b[i].setstamp)) break;
+        if (k == nsets) ab_strlcpy(sets[nsets++], l.b[i].setstamp, AB_STAMPLEN);
+    }
+    for (k = 1; k < nsets; k++) {                     /* by set stamp */
+        LONG j;
+        for (j = k; j > 0 && strcmp(sets[j - 1], sets[j]) > 0; j--) {
+            char t[AB_STAMPLEN];
+            memcpy(t, sets[j], AB_STAMPLEN); memcpy(sets[j], sets[j - 1], AB_STAMPLEN); memcpy(sets[j - 1], t, AB_STAMPLEN);
+        }
+    }
+    for (k = 0; k < nsets - keep; k++) {
+        rep_msg(rep, RL_INFO, "Pruning the backup set of %s", sets[k]);
+        if (repo_delete_set(jobdir, sets[k], rep)) deleted++;
+    }
+    mem_free(sets);
+    repo_free(&l);
+    return deleted;
+}

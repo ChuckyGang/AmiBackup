@@ -1,0 +1,5 @@
+{
+    "program": "out/AmiBackup",
+    "includePath": [ "${workspaceFolder}/src" ],
+    "defines": [ "NO_INLINE_STDARG" ]
+}

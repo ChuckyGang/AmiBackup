@@ -1,0 +1,12 @@
+obj/
+out/
+test/*.hdf
+test/work/
+host/amibackup
+host/amibackup-gui
+# emulator droppings when the repo dir is mounted as a drive
+Disk.info
+Disk.info.uaem
+__pycache__/
+host/gobj/
+src/amibackup_strings.h

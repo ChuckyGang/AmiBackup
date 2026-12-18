@@ -1,0 +1,397 @@
+/*
+ * ab.h - the AmiBackup engine: jobs, selection, catalogs, archive volumes,
+ * backup, restore, pruning and scheduling.  Portable: only plat.h touches
+ * the operating system.  The storage format is described in docs/FORMAT.md.
+ */
+#ifndef AB_H
+#define AB_H
+
+#include "abtypes.h"
+#include "plat.h"
+
+/* ======================================================================
+ * util.c
+ * ==================================================================== */
+ULONG ab_crc32(ULONG crc, const void *buf, ULONG len);   /* start with 0 */
+UBYTE ab_upper(UBYTE c);                                 /* Latin-1 */
+int   ab_stricmp(const char *a, const char *b);
+int   ab_strnicmp(const char *a, const char *b, ULONG n);
+void  ab_strlcpy(char *dst, const char *src, ULONG size);
+void  ab_strlcat(char *dst, const char *src, ULONG size);
+char *ab_strchr(const char *s, int c);
+char *ab_strdup(const char *s);
+const char *ab_skipws(const char *s);
+void  ab_trim(char *s);
+
+/* Join "DH0:" + "Devs" -> "DH0:Devs", "Work:A" + "b" -> "Work:A/b". */
+void  ab_join(char *buf, ULONG size, const char *base, const char *name);
+const char *ab_basename(const char *path);
+
+/* Order of records (FORMAT.md 4.3). */
+int   ab_pathcmp(const char *a, const char *b);
+int   ab_reccmp(UWORD srca, const char *a, UWORD srcb, const char *b);
+
+/* Dates. */
+void  ab_date_ymd(const ABDate *d, LONG *y, LONG *m, LONG *day);
+LONG  ab_days_from_ymd(LONG y, LONG m, LONG d);
+LONG  ab_weekday(const ABDate *d);                 /* 0 = Sunday */
+LONG  ab_datecmp(const ABDate *a, const ABDate *b);
+void  ab_stamp(const ABDate *d, char *stamp);      /* "YYYYMMDD-HHMMSS" */
+BOOL  ab_parse_stamp(const char *s, ABDate *d);
+void  ab_datestr(const ABDate *d, char *buf, LONG size);   /* "2026-12-18 03:00:12" */
+BOOL  ab_parse_date(const char *s, ABDate *d, BOOL end_of_day);
+ULONG ab_secs(const ABDate *d);                    /* seconds since 1978 */
+void  ab_from_secs(ULONG secs, ABDate *d);
+void  ab_sizestr(ABQ bytes, char *buf, LONG size); /* "12.3 MB" */
+
+/* ======================================================================
+ * report.c - messages and progress, to the Shell, the window and the log
+ * ==================================================================== */
+#define RL_INFO  0
+#define RL_WARN  1
+#define RL_ERROR 2
+#define RL_DEBUG 3
+
+typedef struct Report Report;
+struct Report {
+    void (*msg)(Report *r, LONG level, const char *text);
+    void (*progress)(Report *r, const char *what, ULONG files, ABQ bytes);
+    BOOL (*aborted)(Report *r);
+    void  *ud;
+    PFile *log;                 /* job log, also gets every message */
+    ULONG  warnings, errors;
+    BOOL   quiet;               /* no RL_INFO on the console        */
+    BOOL   verbose;             /* also RL_DEBUG                    */
+};
+void rep_msg(Report *r, LONG level, const char *fmt, ...);
+void rep_progress(Report *r, const char *what, ULONG files, ABQ bytes);
+BOOL rep_aborted(Report *r);
+void rep_console(Report *r);   /* a Report that prints to the Shell */
+
+/* ======================================================================
+ * pattern.c - AmigaDOS wildcards (subset), case-insensitive
+ * ==================================================================== */
+BOOL pat_match(const char *pattern, const char *name);
+BOOL pat_is_wild(const char *s);
+
+/* ======================================================================
+ * job.c
+ * ==================================================================== */
+#define DT_PICTURE    (1UL << 0)
+#define DT_SOUND      (1UL << 1)
+#define DT_MUSIC      (1UL << 2)
+#define DT_ANIMATION  (1UL << 3)
+#define DT_MOVIE      (1UL << 4)
+#define DT_TEXT       (1UL << 5)
+#define DT_DOCUMENT   (1UL << 6)
+#define DT_INSTRUMENT (1UL << 7)
+#define DT_SYSTEM     (1UL << 8)
+#define DT_COUNT      9
+extern const char *const ab_dtnames[DT_COUNT];
+extern const ULONG ab_dtgids[DT_COUNT];
+
+typedef struct {
+    char  *path;
+    BOOL   include;
+} Rule;
+
+typedef struct {
+    char   name[32];
+    char   dest[256];
+    UWORD  nsrc;
+    char   src[AB_MAXSRC][256];
+    Rule  *rules;  UWORD nrules, maxrules;
+    char   pattern[256];          /* ExcludePattern                     */
+    ULONG  types;                 /* ExcludeType, DT_ bits              */
+    ULONG  maxkb;                 /* MaxFileSize                        */
+    char   xpk[6];                /* Compression, "" = none             */
+    ULONG  splitmb;               /* SplitSize                          */
+    BOOL   check;                 /* CheckContents                      */
+    UWORD  fullevery;             /* FullEvery (days)                   */
+    WORD   fullday;               /* FullDay, -1 = not set, 0 = Sunday  */
+    UWORD  keepfull;              /* KeepFull                           */
+    BOOL   sched;                 /* Schedule                           */
+    UBYTE  days;                  /* Days: bit 0 = Sunday               */
+    UWORD  time;                  /* Time: minutes after midnight       */
+    BOOL   catchup;               /* CatchUp                            */
+} Job;
+
+void  job_init(Job *j);                       /* defaults */
+void  job_free(Job *j);                       /* the rule strings */
+BOOL  job_copy(Job *dst, const Job *src);
+BOOL  job_load(Job *j, const char *path);
+BOOL  job_save(const Job *j, const char *path);
+BOOL  job_load_named(Job *j, const char *name);   /* from plat_jobdir() */
+BOOL  job_save_named(const Job *j);
+BOOL  job_delete_named(const char *name);
+void  job_path(const char *name, char *buf, ULONG size);
+void  job_dir(const Job *j, char *buf, ULONG size);     /* <dest>/<name> */
+BOOL  job_add_rule(Job *j, const char *path, BOOL include);
+BOOL  job_remove_rule(Job *j, const char *path);
+LONG  job_find_rule(const Job *j, const char *path);
+BOOL  job_valid_name(const char *name);
+/* The job names in plat_jobdir(), sorted.  Returns the count. */
+LONG  job_list(char names[][32], LONG max);
+
+/* ======================================================================
+ * select.c - what a job backs up
+ * ==================================================================== */
+typedef struct {
+    const Job *job;
+    BOOL  def_include;            /* what no rule covers                */
+    char  skipdir[AB_PATHLEN];    /* the job directory itself           */
+} Select;
+
+#define SEL_EXCLUDE    0
+#define SEL_INCLUDE    1
+void  sel_init(Select *s, const Job *j, BOOL def_include);
+/* Decision for a full path from the path rules alone; *below gets TRUE
+ * when an Include rule lies inside it (so an excluded directory still
+ * has to be entered). */
+LONG  sel_path(const Select *s, const char *full, BOOL *below);
+/* Pattern/size/type filters for one object. */
+BOOL  sel_filtered(const Select *s, const char *full, const PInfo *pi);
+
+/* ======================================================================
+ * bio.c - buffered big-endian file I/O with a running CRC
+ * ==================================================================== */
+typedef struct {
+    PFile *f;
+    UBYTE *buf;
+    ULONG  size, pos, len;
+    ULONG  offset;                /* file position of buf[0]            */
+    ULONG  crc;
+    BOOL   err, eof;
+    BOOL   wr;                    /* opened for writing                 */
+    BOOL   nocrc;                 /* do not keep the running CRC        */
+} BFile;
+
+BOOL  bf_open(BFile *b, const char *path, int mode, ULONG bufsize);
+BOOL  bf_close(BFile *b);                      /* FALSE if anything failed */
+ULONG bf_tell(const BFile *b);
+BOOL  bf_flush(BFile *b);
+void  bf_put(BFile *b, const void *p, ULONG n);
+void  bf_u8(BFile *b, ULONG v);
+void  bf_u16(BFile *b, ULONG v);
+void  bf_u32(BFile *b, ULONG v);
+void  bf_str(BFile *b, const char *s);
+void  bf_date(BFile *b, const ABDate *d);
+BOOL  bf_get(BFile *b, void *p, ULONG n);
+ULONG bf_g8(BFile *b);
+ULONG bf_g16(BFile *b);
+ULONG bf_g32(BFile *b);
+BOOL  bf_gstr(BFile *b, char *s, ULONG size);  /* truncates, never overflows */
+void  bf_gdate(BFile *b, ABDate *d);
+BOOL  bf_seek(BFile *b, ULONG pos);            /* read mode only */
+
+/* ======================================================================
+ * catalog.c
+ * ==================================================================== */
+typedef struct {
+    char  stamp[AB_STAMPLEN];
+    UBYTE type;                   /* 'F' or 'I' */
+} BakRef;
+
+typedef struct {
+    char   spec[256];
+    char   volname[AB_NAMELEN];
+    ULONG  dostype, blocksize;
+} SrcRef;
+
+typedef struct {
+    char   stamp[AB_STAMPLEN];
+    char   setstamp[AB_STAMPLEN];
+    UBYTE  type;
+    ABDate start;
+    char   job[32];
+    char   xpk[6];
+    UWORD  nbak;
+    BakRef bak[AB_MAXBAK];
+    UWORD  nsrc;
+    SrcRef src[AB_MAXSRC];
+} CatHdr;
+
+typedef struct {
+    UBYTE  type, flags;
+    UWORD  src;
+    char   path[AB_PATHLEN];
+    ULONG  size, prot;
+    ABDate date;
+    ULONG  crc;
+    UWORD  uid, gid;
+    char   comment[AB_COMMENTLEN];
+    char   link[AB_PATHLEN];
+    UWORD  bref, vol;
+    ULONG  off;
+} CatRec;
+
+#define RECF_INCOMPLETE 1
+#define BREF_NONE       0xFFFF
+
+typedef struct {
+    BFile  bf;
+    ULONG  count;
+    BOOL   writing;
+    BOOL   done;                  /* reader: trailer reached and good   */
+} Catalog;
+
+BOOL  cat_create(Catalog *c, const char *path, const CatHdr *h);
+BOOL  cat_put(Catalog *c, const CatRec *r);
+BOOL  cat_finish(Catalog *c);                   /* trailer + close   */
+void  cat_abort(Catalog *c);
+BOOL  cat_open(Catalog *c, const char *path, CatHdr *h);
+/* 1 = a record, 0 = clean end (trailer checked), -1 = damaged */
+LONG  cat_next(Catalog *c, CatRec *r);
+void  cat_close(Catalog *c);
+/* Only the header and the record count from the trailer (cheap). */
+BOOL  cat_peek(const char *path, CatHdr *h, ULONG *count);
+
+/* ======================================================================
+ * archive.c - archive volumes
+ * ==================================================================== */
+typedef struct {
+    char   jobdir[AB_PATHLEN];
+    char   base[AB_STAMPLEN + 2];     /* "<stamp>-F"                  */
+    char   setstamp[AB_STAMPLEN];
+    UBYTE  type;
+    char   xpk[6];
+    ULONG  split;
+    BFile  bf;
+    BOOL   open;
+    UWORD  vol;
+    UBYTE *in, *out;
+    ULONG  outsize;
+    ABQ    stored;                    /* bytes in the volumes          */
+    ABQ    raw;                       /* bytes read from sources       */
+    BOOL   xpk_failed;                /* reported once                  */
+} VolWriter;
+
+/* results of vw_add */
+#define VW_OK        0
+#define VW_PARTIAL   1      /* a read error ended the file early      */
+#define VW_NOSOURCE  2      /* the file could not be opened           */
+#define VW_FAIL     -1      /* writing the archive failed: stop       */
+
+BOOL  vw_init(VolWriter *w, const char *jobdir, const char *stamp, UBYTE type,
+              const char *setstamp, const char *xpk, ULONG splitmb);
+LONG  vw_add(VolWriter *w, UWORD src, const char *relpath, const char *fullpath,
+             const PInfo *pi, CatRec *r, Report *rep);
+BOOL  vw_finish(VolWriter *w);
+void  vw_free(VolWriter *w);
+
+typedef struct {
+    char   jobdir[AB_PATHLEN];
+    BFile  bf;
+    BOOL   open;
+    char   cur[AB_STAMPLEN + 2];
+    UWORD  curvol;
+    UBYTE *in, *out;
+} VolReader;
+
+BOOL  vr_init(VolReader *v, const char *jobdir);
+void  vr_free(VolReader *v);
+/* Stream the data of one record into a file (or only check it when
+ * dest is NULL).  Returns 0, or an error text id below. */
+#define VR_OK        0
+#define VR_NOVOL     1      /* volume missing                          */
+#define VR_BADENTRY  2      /* entry header wrong                      */
+#define VR_DATA      3      /* corrupt data / unpack failed            */
+#define VR_CRC       4      /* CRC mismatch                            */
+#define VR_WRITE     5      /* writing the restored file failed        */
+#define VR_NOXPK     6      /* data is packed, no xpkmaster.library    */
+LONG  vr_extract(VolReader *v, const CatHdr *h, const CatRec *r, PFile *dest, Report *rep);
+const char *vr_errtext(LONG code);
+
+/* ======================================================================
+ * repo.c - the backups of a job at its destination
+ * ==================================================================== */
+typedef struct {
+    char   stamp[AB_STAMPLEN];
+    char   setstamp[AB_STAMPLEN];
+    UBYTE  type;
+    ABDate start;
+    ULONG  files;
+    ULONG  kb;                   /* size of its volumes                */
+    UWORD  vols;
+} BakInfo;
+
+typedef struct {
+    BakInfo *b;
+    LONG     n, max;
+} BakList;
+
+/* Every complete backup in the job directory, oldest first. */
+BOOL  repo_list(const char *jobdir, BakList *l, BOOL sizes);
+void  repo_free(BakList *l);
+void  repo_catpath(const char *jobdir, const BakInfo *b, char *buf, ULONG size);
+/* Delete what interrupted backups left.  Returns the number of files. */
+LONG  repo_cleanup(const char *jobdir, Report *rep);
+/* Keep the newest `keep` sets.  Returns the number of sets deleted. */
+LONG  repo_prune(const char *jobdir, LONG keep, Report *rep);
+/* Delete one set (the full backup with this stamp and its incrementals). */
+BOOL  repo_delete_set(const char *jobdir, const char *setstamp, Report *rep);
+/* The newest backup made at or before `when` (NULL = newest at all). */
+LONG  repo_find(const BakList *l, const ABDate *when);
+LONG  repo_find_stamp(const BakList *l, const char *stamp);
+
+/* ======================================================================
+ * backup.c
+ * ==================================================================== */
+#define BK_FULL  1
+#define BK_INCR  2
+#define BK_AUTO  3          /* what the schedule rules say */
+
+typedef struct {
+    ULONG files, dirs, links;       /* in the snapshot              */
+    ULONG written, unchanged;       /* files                        */
+    ULONG skipped, failed;
+    ABQ   raw;                      /* bytes read                   */
+    ABQ   stored;                   /* bytes in the archive         */
+    char  stamp[AB_STAMPLEN];
+    UBYTE type;
+} BackupStats;
+
+/* Returns RETURN_OK / RETURN_WARN / RETURN_ERROR / RETURN_FAIL. */
+LONG  backup_run(const Job *j, LONG mode, Report *rep, BackupStats *st);
+/* Would BK_AUTO make a full backup now? */
+BOOL  backup_full_due(const Job *j, const BakList *l, const ABDate *now);
+
+/* ======================================================================
+ * restore.c - restore, list contents, verify
+ * ==================================================================== */
+#define OW_NEVER  0
+#define OW_OLDER  1
+#define OW_ALWAYS 2
+
+typedef struct {
+    const char *jobdir;
+    const char *stamp;           /* which backup                       */
+    const Job  *sel;             /* rules for what to restore (paths are
+                                    "<source><relpath>"), NULL = all   */
+    BOOL        sel_default;     /* what no rule covers                */
+    const char *to;              /* NULL = original places             */
+    LONG        overwrite;
+    BOOL        check_only;      /* pre-flight only                    */
+} RestoreOpts;
+
+LONG  restore_run(const RestoreOpts *o, Report *rep);
+/* List the records (CONTENTS).  pattern may be NULL. */
+LONG  restore_list(const char *jobdir, const char *stamp, const char *pattern, Report *rep);
+/* Read and check all data a backup's snapshot needs. */
+LONG  restore_verify(const char *jobdir, const char *stamp, Report *rep);
+/* Full path of a record's original place. */
+void  restore_srcpath(const CatHdr *h, const CatRec *r, char *buf, ULONG size);
+
+/* ======================================================================
+ * sched.c
+ * ==================================================================== */
+/* The latest scheduled moment at or before now; FALSE if none in the
+ * last 8 days. */
+BOOL  sched_last_moment(const Job *j, const ABDate *now, ABDate *moment);
+BOOL  sched_next_moment(const Job *j, const ABDate *now, ABDate *moment);
+/* Should the scheduler start the job now? */
+BOOL  sched_due(const Job *j, const ABDate *now, const ABDate *lastrun);
+/* The scheduler: runs until Ctrl-C.  */
+LONG  sched_daemon(Report *rep);
+
+#endif

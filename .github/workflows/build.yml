@@ -1,0 +1,149 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Generate icon
+        run: |
+          pip install pillow -q
+          make icon
+
+      # Bartman's m68k-amiga-elf-gcc + elf2hunk, fetched from the VS Code
+      # extension's .vsix.
+      - name: Cache Bartman toolchain
+        id: bartman-cache
+        uses: actions/cache@v4
+        with:
+          path: bartman
+          key: bartman-amiga-debug-1.8.2
+
+      - name: Fetch Bartman toolchain
+        if: steps.bartman-cache.outputs.cache-hit != 'true'
+        env:
+          BARTMAN_VERSION: 1.8.2
+        run: |
+          curl -fsSL -o bartman.vsix \
+            "https://bartmanabyss.gallery.vsassets.io/_apis/public/gallery/publisher/bartmanabyss/extension/amiga-debug/${BARTMAN_VERSION}/assetbyname/Microsoft.VisualStudio.Services.VSIXPackage"
+          unzip -q bartman.vsix -d bartman
+          rm bartman.vsix
+
+      - name: Build with Bartman toolchain
+        run: |
+          BARTMAN="$PWD/bartman/extension/bin/linux"
+          chmod +x "$BARTMAN/elf2hunk"
+          find "$BARTMAN/opt/bin" "$BARTMAN/opt/libexec" "$BARTMAN/opt/m68k-amiga-elf/bin" \
+               -type f -exec chmod +x {} +
+          make TOOLCHAIN=bartman BARTMAN="$BARTMAN"
+
+      - name: Upload binary + icon
+        uses: actions/upload-artifact@v4
+        with:
+          name: AmiBackup
+          path: |
+            out/AmiBackup
+            out/AmiBackup.info
+          if-no-files-found: error
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build native Linux CLI and window
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libsdl2-dev
+          make linux
+          make linux-gui
+
+      # Full/incremental/restore/prune/damage/fuzz on Linux directories,
+      # every result read back by the independent format reader.
+      - name: Engine tests
+        run: python3 test/enginetest.py
+
+      - name: Window test (headless)
+        run: python3 test/guitest.py
+
+      - name: Upload Linux binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: amibackup-linux-x86_64
+          path: |
+            host/amibackup
+            host/amibackup-gui
+          if-no-files-found: error
+
+  release:
+    needs: [build, build-linux]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Download built binary
+        uses: actions/download-artifact@v4
+        with:
+          name: AmiBackup
+          path: out
+      - name: Download Linux binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: amibackup-linux-x86_64
+          path: linux-out
+      - name: Set release date
+        id: date
+        run: echo "DATE=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+      - name: Create LHA archive
+        run: |
+          ARCHIVE="AmiBackup-${{ steps.date.outputs.DATE }}-PROTO.lha"
+          python3 support/make_lha.py "$ARCHIVE" \
+            "AmiBackup:out/AmiBackup" \
+            "AmiBackup.info:out/AmiBackup.info" \
+            "README.md:README.md" \
+            "FORMAT.md:docs/FORMAT.md" \
+            "LICENSE:LICENSE" \
+            "Catalogs/AmiBackup.cd:catalogs/AmiBackup.cd" \
+            "Catalogs/README.txt:catalogs/README.txt" \
+            "support/gencat.py:support/gencat.py"
+          ls -lh "$ARCHIVE"
+      - name: Replace rolling PROTO release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete proto --yes 2>/dev/null || true
+          git push --delete origin proto 2>/dev/null || true
+          gh release create proto \
+            --title "AmiBackup ${{ steps.date.outputs.DATE }} PROTO" \
+            --notes "Automated prototype build from commit \`${{ github.sha }}\`. Amiga program with icon (LHA), Linux CLI and Linux window (needs the SDL2 runtime)." \
+            --prerelease \
+            "AmiBackup-${{ steps.date.outputs.DATE }}-PROTO.lha" \
+            "linux-out/amibackup#amibackup-linux-x86_64" \
+            "linux-out/amibackup-gui#amibackup-gui-linux-x86_64"
+
+      # The rolling "proto" release is replaced on every push; keep a dated
+      # copy as well so earlier builds stay downloadable.
+      - name: Keep a dated copy of this build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="proto-${{ steps.date.outputs.DATE }}-${GITHUB_SHA::7}"
+          gh release create "$TAG" \
+            --title "AmiBackup ${{ steps.date.outputs.DATE }} (${GITHUB_SHA::7})" \
+            --notes "Archived prototype build from commit \`${{ github.sha }}\`. The rolling \`proto\` release always has the newest build." \
+            --prerelease \
+            "AmiBackup-${{ steps.date.outputs.DATE }}-PROTO.lha" \
+            "linux-out/amibackup#amibackup-linux-x86_64" \
+            "linux-out/amibackup-gui#amibackup-gui-linux-x86_64"
