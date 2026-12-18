@@ -65,6 +65,11 @@ BOOL  plat_examine(const char *path, PInfo *pi);
 typedef BOOL (*PDirFn)(void *ud, const PInfo *pi);
 LONG  plat_scandir(const char *dir, PDirFn fn, void *ud);
 
+/* The mounted volumes: name[i] like "Work:", dev[i] the device ("DH1:")
+ * or "".  Linux: the directories in AMIBACKUP_ROOTS (';'-separated), or
+ * "/".  Returns the count. */
+LONG  plat_volumes(char name[][64], char dev[][32], LONG max);
+
 /* Soft link: the text stored in it.  Hard link: the full path of the
  * object it points to.  FALSE if it cannot be read. */
 BOOL  plat_readlink(const char *path, UBYTE type, char *buf, LONG size);

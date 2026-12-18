@@ -899,6 +899,8 @@ static void hg_mouse_down(int x, int y, int right)
         }
     }
     hgad_blur(hw);
+    hw->w.MouseX = (WORD)wx;
+    hw->w.MouseY = (WORD)wy;
     hw_post(hw, IDCMP_MOUSEBUTTONS, SELECTDOWN, hg_qual(), &hw->w);
 }
 
@@ -941,6 +943,21 @@ static void hg_key(int code)
     if (hmenu_is_open()) { if (code == 27) hmenu_close(); return; }
     if (hgad_key(hw, code, hg_ctrl, hg_shift)) return;
     if (code < 256) hw_post(hw, IDCMP_VANILLAKEY, (UWORD)code, hg_qual(), &hw->w);
+    else {
+        /* cursor keys nothing took: the Amiga raw key codes, page keys
+           as shifted up/down (IEQUALIFIER_LSHIFT) */
+        UWORD raw = 0, q = hg_qual();
+        switch (code) {
+        case HK_UP:    raw = 0x4C; break;
+        case HK_DOWN:  raw = 0x4D; break;
+        case HK_RIGHT: raw = 0x4E; break;
+        case HK_LEFT:  raw = 0x4F; break;
+        case HK_PGUP:  raw = 0x4C; q |= 0x0001; break;
+        case HK_PGDN:  raw = 0x4D; q |= 0x0001; break;
+        default: break;
+        }
+        if (raw) hw_post(hw, IDCMP_RAWKEY, raw, q, &hw->w);
+    }
 }
 
 /* Mouse wheel at the pointer: a listview under it scrolls, otherwise the
@@ -1027,6 +1044,9 @@ static struct HGad *script_find_gad(const char *text, int id)
     return NULL;
 }
 
+struct DrawInfo *GetScreenDrawInfo(struct Screen *scr) { (void)scr; return &hg_dri; }
+void FreeScreenDrawInfo(struct Screen *scr, struct DrawInfo *dri) { (void)scr; (void)dri; }
+
 static void script_click(int x, int y)
 {
     hg_mouse_down(x, y, 0);
@@ -1054,6 +1074,8 @@ static BOOL hg_script_step(void)
     else if (!strcmp(line, "down") && sscanf(a, "%d %d", &x, &y) == 2) hg_mouse_down(x, y, 0);
     else if (!strcmp(line, "up") && sscanf(a, "%d %d", &x, &y) == 2) hg_mouse_up(x, y, 0);
     else if (!strcmp(line, "click") && sscanf(a, "%d %d", &x, &y) == 2) script_click(x, y);
+    else if (!strcmp(line, "wclick") && sscanf(a, "%d %d", &x, &y) == 2 && hg_top)      /* window-relative */
+        script_click(hg_top->w.LeftEdge + x, hg_top->w.TopEdge + y);
     else if (!strcmp(line, "key") && sscanf(a, "%d", &n) == 1) hg_key(n);
     else if (!strcmp(line, "wheel") && sscanf(a, "%d %d %d", &x, &y, &n) == 3) {   /* wheel X Y +1|-1 */
         hg_mouse_move(x, y); hg_wheel(n);

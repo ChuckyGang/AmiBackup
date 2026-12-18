@@ -176,15 +176,6 @@ Pick...
 MSG_ED_SOURCES
 What to back up
 ;
-MSG_BTN_ADD
-Add...
-;
-MSG_BTN_REMOVE
-Remove
-;
-MSG_BTN_SELECT
-Select...
-;
 MSG_ED_PATTERN
 Skip names
 ;
@@ -284,9 +275,6 @@ Cancel
 MSG_ASL_DEST
 Destination for the backups
 ;
-MSG_ASL_SOURCE
-Directory or volume to back up
-;
 MSG_ERR_TIME
 The time must be HH:MM, like 03:00.
 ;
@@ -297,7 +285,7 @@ MSG_ERR_DEST
 Give a destination.
 ;
 MSG_ERR_NOSRC
-Add at least one directory or volume to back up.
+Choose what to back up: tick at least one\nvolume, directory or file.
 ;
 MSG_ERR_EXISTS
 A job with that name exists already.
@@ -313,27 +301,6 @@ What to back up
 ;
 MSG_TITLE_MARK
 What to restore
-;
-MSG_BROWSE_SOURCES
-(sources)
-;
-MSG_BROWSE_LEGEND
-[+]/[-] set here  (+)/(-) inherited  (*) only parts.  Double-click opens.
-;
-MSG_BTN_PARENT
-Parent
-;
-MSG_BTN_OPEN
-Open
-;
-MSG_BTN_INCLUDE
-Include
-;
-MSG_BTN_EXCLUDE
-Exclude
-;
-MSG_BTN_CLEAR
-Inherit
 ;
 MSG_BTN_ALL
 All
@@ -406,3 +373,54 @@ This job has no backups yet, or its\ndestination is not available.
 ;
 MSG_BTN_DORESTORE
 Restore
+;
+MSG_BTN_CHOOSE
+Choose what to back up...
+;
+MSG_ED_NOTHING
+(nothing chosen yet)
+;
+MSG_ED_SRCCHANGED
+The volumes and directories to back up changed:\nthe next backup of this job will be a full one.
+;
+MSG_TREE_SUMMARY
+%ld place(s) to back up, %ld exception(s) inside them
+;
+MSG_TREE_LEGEND
+Box: take or leave.  +/-: open.  Grey: skipped by the filters.
+;
+MSG_TREE_LEGEND_RESTORE
+Box: take or leave.  +/-: open.  Keys: cursor, Space, Return.
+;
+MSG_TREE_COLLAPSE
+Close all
+;
+MSG_TREE_UNCHECK
+Untick all
+;
+MSG_TREE_TOOMANY
+A job can back up at most 32 separate places.\nTick a directory that holds several of them instead.
+;
+MSG_TREE_INDIR
+This is inside a directory the filters skip.\nTick that directory first.
+;
+MSG_TREE_NOTMOUNTED
+not mounted
+;
+MSG_TREE_NOTFOUND
+not found
+;
+MSG_TREE_LINK
+link
+;
+MSG_SKIP_PATTERN
+skipped: name
+;
+MSG_SKIP_SIZE
+skipped: %s
+;
+MSG_SKIP_TYPE
+skipped: %s
+;
+MSG_SKIP_INDIR
+skipped with its directory

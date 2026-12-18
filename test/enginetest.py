@@ -269,6 +269,17 @@ def t_selection():
     assert 'Devs' in paths and 'Devs/Monitors' not in paths
     assert 'x.bak' not in paths and 'pic.iff' not in paths and 'huge.bin' not in paths
     assert 'big.bin' in paths                       # 200000 < 250 KB
+    # an Include rule on exactly a filtered object keeps it (the window's grey entries)
+    write(os.path.join(e.src, 'y.bak'), b'other bak')
+    e.job(Exclude=[e.src + '/deep', e.src + '/Devs/Monitors'],
+          Include=[e.src + '/deep/l1/keep', e.src + '/x.bak', e.src + '/huge.bin'],
+          ExcludePattern='#?.(bak|tmp)', ExcludeType='picture', MaxFileSize=250)
+    e.later(days=1)
+    e.run(e.name, 'FULL')
+    newest = max(catalogs(e).items())[1][1]
+    paths = set(p for (s, p) in newest)
+    assert 'x.bak' in paths and 'huge.bin' in paths, paths
+    assert 'y.bak' not in paths and 'pic.iff' not in paths
 
 def t_prune():
     e = Env('prune'); rng = random.Random(6)

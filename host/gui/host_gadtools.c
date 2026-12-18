@@ -760,7 +760,7 @@ BOOL hgad_key(struct HWin *hw, int code, int ctrl, int shift)
                 return TRUE;
             }
         }
-        return code >= 256;
+        return FALSE;                     /* no listview: the window gets RAWKEY */
     }
     b = (char *)g->si.Buffer; len = g->si.NumChars; pos = g->si.BufferPos;
 

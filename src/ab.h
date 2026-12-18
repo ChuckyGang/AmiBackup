@@ -149,8 +149,18 @@ void  sel_init(Select *s, const Job *j, BOOL def_include);
  * when an Include rule lies inside it (so an excluded directory still
  * has to be entered). */
 LONG  sel_path(const Select *s, const char *full, BOOL *below);
-/* Pattern/size/type filters for one object. */
+/* Pattern/size/type filters for one object; an Include rule on exactly
+ * this path overrides them. */
 BOOL  sel_filtered(const Select *s, const char *full, const PInfo *pi);
+/* Which filter would skip it, ignoring rules: SKIP_NONE, SKIP_PATTERN,
+ * SKIP_SIZE, or SKIP_TYPE + the DT_ index. */
+#define SKIP_NONE    0
+#define SKIP_PATTERN 1
+#define SKIP_SIZE    2
+#define SKIP_TYPE    3
+LONG  sel_filter_reason(const Select *s, const char *full, const PInfo *pi);
+/* Does a rule or source path cover this path (itself or below)? */
+BOOL  sel_covers(const char *rule, const char *path);
 
 /* ======================================================================
  * bio.c - buffered big-endian file I/O with a running CRC

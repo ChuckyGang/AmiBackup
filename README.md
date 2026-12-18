@@ -45,11 +45,15 @@ and the Linux window. Click **Assets** on that page to see the files.
   filesystem type, volume name and block size of its sources. You can
   restore to a different filesystem; names too long for old FFS (30
   characters) are reported before anything is written.
-* **Choose what to save.** Pick directories in a browser and mark them
-  include or exclude (`[+]` / `[-]`, inherited below). You can also skip
-  by AmigaDOS pattern (`#?.(bak|tmp)`), by DataTypes group (pictures,
-  sounds, music, animations, movies, text, documents, instruments, system
-  files) and by size.
+* **Choose what to save in one tree.** All mounted volumes, opened in
+  place down to the files, each line with a check box: ticked, unticked,
+  or partly ticked. Tick a volume, untick what you don't want inside it,
+  tick a directory on another volume. Mouse or keys (cursor, Space,
+  Return). You can also skip by AmigaDOS pattern (`#?.(bak|tmp)`), by
+  DataTypes group (pictures, sounds, music, animations, movies, text,
+  documents, instruments, system files) and by size. What these filters
+  skip is shown grey in the tree with the reason; ticking a grey entry
+  keeps it anyway.
 * **XPK compression.** Any installed XPK packer (NUKE, SQSH, …) is
   supported. Each 64 KB chunk is packed separately, so damage stays local.
   Without xpkmaster.library it simply stores the files unpacked.
@@ -74,14 +78,16 @@ only, by design), more than one machine per job.
 
 Copy `AmiBackup` and its icon anywhere, double-click it, press **New...**:
 
-1. Name the job, choose a **destination** directory (another drive),
-   and **Add...** the volumes or directories to back up.
-2. Use **Select...** to mark parts include/exclude, and set compression,
-   the schedule and how many full sets to keep.
-3. **Save**, then **Full backup**.
+1. Name the job and choose a **destination** directory (another drive).
+2. **Choose what to back up...** opens the tree of all volumes. Click a
+   box to take or leave an entry with everything below it, and the +/- to
+   open a directory. `[-]` means partly taken.
+3. Set filters, compression, the schedule and how many full sets to keep.
+4. **Save**, then **Full backup**.
 
 **Restore...** lists the job's backups, newest first. **Files...** opens
-the snapshot to mark what to restore (default: everything). You restore
+the same kind of tree on the backup's snapshot to choose what to restore
+(default: everything). You restore
 to the original places or to a directory of your choice. **Check first**
 reads everything without writing, to see whether the archive is sound
 and what would happen.
@@ -171,7 +177,8 @@ Shell commands, and a random-change fuzz. After every backup,
 FORMAT.md.
 
 `python3 test/guitest.py` drives the window headless through the same steps
-a user would take: edit, full, incremental, exclude in the browser, restore.
+a user would take: tick and untick in the selection tree (including a file
+the filters skip), full, incremental, untick in the restore tree, restore.
 
 The Amiga build itself was checked under [vamos](https://github.com/cnvogelg/amitools)
 (full, incremental, list, contents, verify, restore, and the format reader

@@ -509,3 +509,43 @@ BOOL plat_start_daemon(void)
     if (out) Close(out);
     return rc == 0;
 }
+
+/* ---- the mounted volumes --------------------------------------------- */
+static void bstr_copy(BPTR b, char *out, ULONG size, const char *suffix)
+{
+    const UBYTE *s = (const UBYTE *)BADDR(b);
+    ULONG n = s ? s[0] : 0;
+    if (n + strlen(suffix) + 1 > size) n = size - strlen(suffix) - 1;
+    if (s) memcpy(out, s + 1, n);
+    out[n] = 0;
+    ab_strlcat(out, suffix, size);
+}
+
+LONG plat_volumes(char name[][64], char dev[][32], LONG max)
+{
+    struct DosList *dl;
+    struct MsgPort *task[64];
+    LONG n = 0, i;
+    if (max > 64) max = 64;
+    /* copy while the list is locked; no DOS calls in between */
+    dl = LockDosList(LDF_VOLUMES | LDF_READ);
+    while (n < max && (dl = NextDosEntry(dl, LDF_VOLUMES)) != NULL) {
+        BOOL dup = FALSE;
+        if (!dl->dol_Task) continue;                   /* not inserted */
+        bstr_copy(dl->dol_Name, name[n], 64, ":");
+        for (i = 0; i < n; i++) if (!ab_stricmp(name[i], name[n])) dup = TRUE;
+        if (dup) continue;
+        task[n] = dl->dol_Task;
+        dev[n][0] = 0;
+        n++;
+    }
+    UnLockDosList(LDF_VOLUMES | LDF_READ);
+    dl = LockDosList(LDF_DEVICES | LDF_READ);
+    while ((dl = NextDosEntry(dl, LDF_DEVICES)) != NULL) {
+        if (!dl->dol_Task) continue;
+        for (i = 0; i < n; i++)
+            if (task[i] == dl->dol_Task && !dev[i][0]) bstr_copy(dl->dol_Name, dev[i], 32, ":");
+    }
+    UnLockDosList(LDF_DEVICES | LDF_READ);
+    return n;
+}

@@ -39,6 +39,7 @@
 
 #include "ab.h"
 #include "gui.h"
+#include "seltree.h"
 #include "version.h"
 #include "locale_support.h"
 
@@ -473,344 +474,87 @@ static BOOL pick_drawer(struct Window *w, const char *title, const char *initial
 }
 
 /* ------------------------------------------------------------------ */
-/* directory browser, used for the job's include/exclude paths and for  */
-/* marking what to restore                                             */
+/* the selection tree (seltree.c)                                      */
 /* ------------------------------------------------------------------ */
-typedef struct { char *name; UBYTE isdir; } BEnt;
-
-typedef struct Browser {
-    struct Gui *g;
-    Job       *rules;            /* the rules being edited             */
-    Select     sel;
-    char       cur[AB_PATHLEN];  /* "" = the list of sources           */
-    UWORD      nroots;
-    char       roots[AB_MAXSRC][256];
-    /* restore: list from this catalog instead of the disk */
-    const char *catpath;
-    /* entries */
-    BEnt      *e;
-    LONG       n, max;
-    struct List lst;
-    struct Node *nodes;
-    char      (*texts)[AB_NAMELEN + 8];
-} Browser;
-
-static void b_clear(Browser *b)
+static void tree_env(struct Gui *g, TreeEnv *e)
 {
-    LONG i;
-    for (i = 0; i < b->n; i++) mem_free(b->e[i].name);
-    if (b->e) mem_free(b->e);
-    if (b->nodes) mem_free(b->nodes);
-    if (b->texts) mem_free(b->texts);
-    b->e = NULL; b->nodes = NULL; b->texts = NULL;
-    b->n = b->max = 0;
-}
-
-static void b_add(Browser *b, const char *name, BOOL isdir)
-{
-    LONG i;
-    for (i = 0; i < b->n; i++) if (!strcmp(b->e[i].name, name)) return;
-    if (b->n == b->max) {
-        LONG nm = b->max ? b->max * 2 : 64;
-        BEnt *ne = (BEnt *)mem_alloc(sizeof(BEnt) * (ULONG)nm);
-        if (!ne) return;
-        if (b->e) { memcpy(ne, b->e, sizeof(BEnt) * (ULONG)b->n); mem_free(b->e); }
-        b->e = ne; b->max = nm;
-    }
-    b->e[b->n].name = ab_strdup(name);
-    if (!b->e[b->n].name) return;
-    b->e[b->n].isdir = (UBYTE)isdir;
-    b->n++;
-}
-
-static BOOL b_dirfn(void *ud, const PInfo *pi)
-{
-    b_add((Browser *)ud, pi->name, pi->type == REC_DIR || pi->type == REC_HARDDIR);
-    return TRUE;
-}
-
-/* which root a path is in; -1 if none */
-static LONG b_root(Browser *b, const char *path, const char **rel)
-{
-    LONG i, best = -1;
-    ULONG bl = 0;
-    for (i = 0; i < b->nroots; i++) {
-        ULONG l = strlen(b->roots[i]);
-        if (l >= bl && !ab_strnicmp(path, b->roots[i], l) &&
-            (!path[l] || path[l] == '/' || b->roots[i][l - 1] == ':' || b->roots[i][l - 1] == '/')) {
-            best = i; bl = l;
-        }
-    }
-    if (best >= 0 && rel) { *rel = path + bl; if (**rel == '/') (*rel)++; }
-    return best;
-}
-
-static void b_list_catalog(Browser *b)
-{
-    Catalog c;
-    CatHdr *h = (CatHdr *)mem_alloc(sizeof(CatHdr));
-    CatRec *r = (CatRec *)mem_alloc(sizeof(CatRec));
-    const char *rel = "";
-    LONG src = b_root(b, b->cur, &rel), n;
-    ULONG rl = strlen(rel);
-    if (h && r && src >= 0 && cat_open(&c, b->catpath, h)) {
-        while ((n = cat_next(&c, r)) > 0) {
-            const char *p = r->path, *slash;
-            if (r->src != src) continue;
-            if (rl) {
-                if (ab_strnicmp(p, rel, rl) || p[rl] != '/') continue;
-                p += rl + 1;
-            }
-            slash = ab_strchr(p, '/');
-            if (slash) continue;                   /* deeper */
-            b_add(b, p, r->type == REC_DIR);
-        }
-        cat_close(&c);
-    }
-    if (h) mem_free(h);
-    if (r) mem_free(r);
-}
-
-static void b_sort(Browser *b)
-{
-    LONG gap = 1, i, k;
-    while (gap < b->n / 3) gap = gap * 3 + 1;
-    for (; gap > 0; gap /= 3)
-        for (i = gap; i < b->n; i++) {
-            BEnt t = b->e[i];
-            for (k = i; k >= gap; k -= gap) {
-                BEnt *x = &b->e[k - gap];
-                if (x->isdir != t.isdir ? x->isdir > t.isdir ? 0 : 1 : ab_pathcmp(x->name, t.name) > 0) b->e[k] = *x;
-                else break;
-            }
-            b->e[k] = t;
-        }
-}
-
-static void b_full(Browser *b, LONG i, char *buf, ULONG size)
-{
-    if (!b->cur[0]) ab_strlcpy(buf, b->e[i].name, size);
-    else ab_join(buf, size, b->cur, b->e[i].name);
-}
-
-/* the mark in front of an entry */
-static const char *b_mark(Browser *b, const char *full)
-{
-    LONG r = job_find_rule(b->rules, full);
-    BOOL below;
-    if (r >= 0) return b->rules->rules[r].include ? "[+]" : "[-]";
-    if (sel_path(&b->sel, full, &below) == SEL_INCLUDE) return "(+)";
-    return below ? "(*)" : "(-)";
-}
-
-static void b_texts(Browser *b)
-{
-    LONG i;
-    char full[AB_PATHLEN];
-    init_list(&b->lst);
-    if (!b->nodes) {
-        b->nodes = (struct Node *)mem_alloc(sizeof(struct Node) * (ULONG)(b->n + 1));
-        b->texts = mem_alloc((AB_NAMELEN + 8) * (ULONG)(b->n + 1));
-    }
-    if (!b->nodes || !b->texts) return;
-    for (i = 0; i < b->n; i++) {
-        b_full(b, i, full, sizeof(full));
-        snprintf(b->texts[i], AB_NAMELEN + 8, "%s %s%s", b_mark(b, full), b->e[i].name,
-                 b->e[i].isdir && !b->cur[0] ? "" : b->e[i].isdir ? "/" : "");
-        b->nodes[i].ln_Name = b->texts[i];
-        AddTail(&b->lst, &b->nodes[i]);
-    }
-}
-
-static void b_load(Browser *b)
-{
-    LONG i;
-    b_clear(b);
-    if (!b->cur[0]) {
-        for (i = 0; i < b->nroots; i++) b_add(b, b->roots[i], TRUE);
-    } else if (b->catpath) {
-        b_list_catalog(b);
-        b_sort(b);
-    } else {
-        plat_scandir(b->cur, b_dirfn, b);
-        b_sort(b);
-    }
-    b_texts(b);
-}
-
-static void b_parent(Browser *b)
-{
-    LONG l = (LONG)strlen(b->cur);
-    if (!b->cur[0]) return;
-    if (b_root(b, b->cur, NULL) >= 0 && b->nroots > 0) {
-        LONG i;
-        for (i = 0; i < b->nroots; i++)
-            if (!ab_stricmp(b->cur, b->roots[i])) {         /* at a root */
-                if (b->nroots > 1) b->cur[0] = 0;
-                return;
-            }
-    }
-    while (l > 0 && b->cur[l - 1] != '/' && b->cur[l - 1] != ':') l--;
-    if (l > 0 && b->cur[l - 1] == '/') l--;
-    b->cur[l] = 0;
-}
-
-enum { BID_PATH = 100, BID_LIST, BID_PARENT, BID_OPEN, BID_INC, BID_EXC, BID_CLEAR, BID_ALL, BID_NONE, BID_DONE };
-
-/* The browser window.  For restore, "All"/"None" set the default. */
-static void browse(struct Gui *g, Browser *b, const char *title, BOOL *def_include)
-{
-    struct Gadget *gl = NULL, *prev, *g_list, *g_path;
-    struct NewGadget ng;
-    struct Window *w;
-    UWORD pad = 4, bh = g->fh + 4, ww = 600, iw, lvh, y, bw, x0;
-    LONG cur = -1;
-    ULONG lastsec = 0, lastmic = 0;
-    BOOL done = FALSE;
-
-    sel_init(&b->sel, b->rules, def_include ? *def_include : TRUE);
-    if (!b->cur[0] && b->nroots == 1) ab_strlcpy(b->cur, b->roots[0], sizeof(b->cur));
-    b_load(b);
-
-    iw = ww - g->bor_l - g->bor_r;
-    x0 = g->bor_l + pad;
-    lvh = 14 * (g->fh + 1) + 4;
-    if (g->bor_t + lvh + 4 * bh + 40 > g->scr->Height) lvh = (UWORD)(g->scr->Height - g->bor_t - 4 * bh - 40);
-    bw = (iw - pad * 6) / 5;
-    if (!CreateContext(&gl)) return;
-    prev = gl;
-    memset(&ng, 0, sizeof(ng));
-    ng.ng_VisualInfo = g->vi;
-    ng.ng_TextAttr = g->scr->Font;
-    y = g->bor_t + pad;
-    ng.ng_LeftEdge = x0; ng.ng_TopEdge = y; ng.ng_Width = iw - 2 * pad; ng.ng_Height = g->fh + 4;
-    prev = g_path = mk(prev, &ng, TEXT_KIND, NULL, BID_PATH, 0, GTTX_Text, (IPTR)(b->cur[0] ? b->cur : GS(MSG_BROWSE_SOURCES)), GTTX_Border, TRUE);
-    y += g->fh + 4 + pad;
-    ng.ng_TopEdge = y; ng.ng_Height = lvh;
-    prev = g_list = mk(prev, &ng, LISTVIEW_KIND, NULL, BID_LIST, 0, GTLV_Labels, (IPTR)&b->lst, GTLV_ShowSelected, 0);
-    y += lvh + pad;
-    ng.ng_TopEdge = y; ng.ng_Height = bh; ng.ng_Width = bw;
-    ng.ng_LeftEdge = x0;                    prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_PARENT), BID_PARENT, PLACETEXT_IN, 0, 0, 0, 0);
-    ng.ng_LeftEdge += bw + pad;             prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_OPEN), BID_OPEN, PLACETEXT_IN, 0, 0, 0, 0);
-    ng.ng_LeftEdge += bw + pad;             prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_INCLUDE), BID_INC, PLACETEXT_IN, 0, 0, 0, 0);
-    ng.ng_LeftEdge += bw + pad;             prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_EXCLUDE), BID_EXC, PLACETEXT_IN, 0, 0, 0, 0);
-    ng.ng_LeftEdge += bw + pad;             prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_CLEAR), BID_CLEAR, PLACETEXT_IN, 0, 0, 0, 0);
-    y += bh + pad;
-    ng.ng_TopEdge = y; ng.ng_LeftEdge = x0;
-    if (def_include) {
-        prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_ALL), BID_ALL, PLACETEXT_IN, 0, 0, 0, 0);
-        ng.ng_LeftEdge += bw + pad;
-        prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_NONE), BID_NONE, PLACETEXT_IN, 0, 0, 0, 0);
-    }
-    ng.ng_LeftEdge = x0 + 4 * (bw + pad);
-    prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_DONE), BID_DONE, PLACETEXT_IN, 0, 0, 0, 0);
-    y += bh + pad;
-    if (!prev) { FreeGadgets(gl); b_clear(b); return; }
-    ng.ng_LeftEdge = x0; ng.ng_TopEdge = y; ng.ng_Width = iw - 2 * pad; ng.ng_Height = g->fh;
-    w = open_win(g, title, ww, (UWORD)(y + g->fh + pad + g->bor_b), gl);
-    if (!w) { FreeGadgets(gl); b_clear(b); return; }
-    {
-        struct RastPort *rp = w->RPort;
-        SetAPen(rp, 1); SetDrMd(rp, JAM1);
-        Move(rp, x0, y + g->baseline);
-        Text(rp, (CONST_STRPTR)GS(MSG_BROWSE_LEGEND), strlen(GS(MSG_BROWSE_LEGEND)));
-    }
-
-    while (!done) {
-        struct IntuiMessage *m;
-        WaitPort(w->UserPort);
-        while (!done && (m = GT_GetIMsg(w->UserPort)) != NULL) {
-            ULONG cls = m->Class, sec = m->Seconds, mic = m->Micros;
-            UWORD code = m->Code;
-            struct Gadget *gad = (struct Gadget *)m->IAddress;
-            BOOL reload = FALSE, relabel = FALSE;
-            char full[AB_PATHLEN];
-            GT_ReplyIMsg(m);
-            if (cls == IDCMP_CLOSEWINDOW) { done = TRUE; break; }
-            if (cls == IDCMP_REFRESHWINDOW) { GT_BeginRefresh(w); GT_EndRefresh(w, TRUE); continue; }
-            if (cls != IDCMP_GADGETUP) continue;
-            switch (gad->GadgetID) {
-            case BID_LIST:
-                if (cur == (LONG)code && DoubleClick(lastsec, lastmic, sec, mic) && cur < b->n && b->e[cur].isdir) {
-                    b_full(b, cur, b->cur, sizeof(b->cur));
-                    reload = TRUE;
-                }
-                cur = code; lastsec = sec; lastmic = mic;
-                break;
-            case BID_OPEN:
-                if (cur >= 0 && cur < b->n && b->e[cur].isdir) { b_full(b, cur, full, sizeof(full)); ab_strlcpy(b->cur, full, sizeof(b->cur)); reload = TRUE; }
-                break;
-            case BID_PARENT:
-                if (b->cur[0] && !(b->nroots == 1 && !ab_stricmp(b->cur, b->roots[0]))) { b_parent(b); reload = TRUE; }
-                break;
-            case BID_INC: case BID_EXC: case BID_CLEAR:
-                if (cur >= 0 && cur < b->n) {
-                    b_full(b, cur, full, sizeof(full));
-                    if (gad->GadgetID == BID_CLEAR) job_remove_rule(b->rules, full);
-                    else job_add_rule(b->rules, full, gad->GadgetID == BID_INC);
-                    relabel = TRUE;
-                }
-                break;
-            case BID_ALL: case BID_NONE:
-                while (b->rules->nrules) job_remove_rule(b->rules, b->rules->rules[0].path);
-                *def_include = gad->GadgetID == BID_ALL;
-                b->sel.def_include = *def_include;
-                relabel = TRUE;
-                break;
-            case BID_DONE:
-                done = TRUE;
-                break;
-            }
-            if (reload || relabel) {
-                tag_set(g_list, w, GTLV_Labels, (IPTR)~0UL);
-                if (reload) { b_load(b); cur = -1; }
-                else b_texts(b);
-                {
-                    struct TagItem t[3];
-                    t[0].ti_Tag = GTLV_Labels;   t[0].ti_Data = (IPTR)&b->lst;
-                    t[1].ti_Tag = GTLV_Selected; t[1].ti_Data = cur < 0 ? ~0UL : (ULONG)cur;
-                    t[2].ti_Tag = TAG_DONE;      t[2].ti_Data = 0;
-                    GT_SetGadgetAttrsA(g_list, w, NULL, t);
-                }
-                if (reload) tag_set(g_path, w, GTTX_Text, (IPTR)(b->cur[0] ? b->cur : GS(MSG_BROWSE_SOURCES)));
-            }
-        }
-    }
-    CloseWindow(w);
-    FreeGadgets(gl);
-    b_clear(b);
-    drain(g->win);
+    e->scr = g->scr; e->vi = g->vi;
+    e->fh = g->fh; e->cw = g->cw; e->baseline = g->baseline;
+    e->bor_l = g->bor_l; e->bor_t = g->bor_t; e->bor_r = g->bor_r; e->bor_b = g->bor_b;
 }
 
 /* ------------------------------------------------------------------ */
 /* job editor                                                          */
 /* ------------------------------------------------------------------ */
 enum {
-    EID_NAME = 200, EID_DEST, EID_DESTPICK, EID_SRCLIST, EID_SRCADD, EID_SRCDEL, EID_SELECT,
+    EID_NAME = 200, EID_DEST, EID_DESTPICK, EID_SRCLIST, EID_SELECT,
     EID_PATTERN, EID_MAXKB, EID_XPK, EID_SPLIT, EID_CHECK,
     EID_SCHED, EID_TIME, EID_DAY0, EID_FULLEVERY = EID_DAY0 + 7, EID_FULLDAY, EID_KEEP, EID_CATCHUP,
     EID_TYPE0, EID_SAVE = EID_TYPE0 + DT_COUNT, EID_CANCEL
 };
 
+#define ED_LINES 48
+
 typedef struct {
     struct Gadget *name, *dest, *srcl, *pattern, *maxkb, *xpk, *split, *check, *sched, *time,
                   *day[7], *fullevery, *fullday, *keep, *catchup, *type[DT_COUNT];
     struct List    srcs;
-    struct Node    srcnode[AB_MAXSRC];
-    LONG           srcsel;
+    struct Node    srcnode[ED_LINES];
+    char           srctext[ED_LINES][90];
+    UWORD          onsrc;                 /* the sources when the editor opened */
+    char           osrc[AB_MAXSRC][256];
     char           xpknames[40][6];
     char          *xpklabels[42];
     LONG           nxpk;
 } Ed;
 
+/* the summary list: the sources, each followed by its exceptions */
+static void ed_line(Ed *e, LONG *n, const char *pfx, const char *text)
+{
+    if (*n >= ED_LINES) return;
+    snprintf(e->srctext[*n], sizeof(e->srctext[0]), "%s%s", pfx, text);
+    e->srcnode[*n].ln_Name = e->srctext[*n];
+    AddTail(&e->srcs, &e->srcnode[*n]);
+    (*n)++;
+}
+
 static void ed_srcs(Ed *e, Job *j)
 {
-    LONG i;
+    LONG i, k, n = 0;
     init_list(&e->srcs);
+    if (!j->nsrc) ed_line(e, &n, "", GS(MSG_ED_NOTHING));
     for (i = 0; i < j->nsrc; i++) {
-        e->srcnode[i].ln_Name = j->src[i];
-        AddTail(&e->srcs, &e->srcnode[i]);
+        ed_line(e, &n, "", j->src[i]);
+        for (k = 0; k < j->nrules; k++)
+            if (sel_covers(j->src[i], j->rules[k].path) && ab_stricmp(j->src[i], j->rules[k].path))
+                ed_line(e, &n, j->rules[k].include ? "  + " : "  - ", j->rules[k].path + strlen(j->src[i]) +
+                        (j->rules[k].path[strlen(j->src[i])] == '/' ? 1 : 0));
     }
+    if (n == ED_LINES) {
+        snprintf(e->srctext[ED_LINES - 1], sizeof(e->srctext[0]), "  %s", "...");
+    }
+}
+
+/* the filter settings in the window, so the tree can grey what they skip */
+static void ed_filters(Ed *e, Job *j, struct Window *w)
+{
+    LONG i;
+    ab_strlcpy(j->pattern, gad_string(e->pattern), sizeof(j->pattern));
+    j->maxkb = strtoul(gad_string(e->maxkb), NULL, 10);
+    j->types = 0;
+    for (i = 0; i < DT_COUNT; i++) if (gad_checked(e->type[i], w)) j->types |= 1UL << i;
+}
+
+static BOOL ed_src_changed(Ed *e, Job *j)
+{
+    LONG i, k;
+    if (e->onsrc != j->nsrc) return TRUE;
+    for (i = 0; i < j->nsrc; i++) {
+        BOOL found = FALSE;
+        for (k = 0; k < e->onsrc; k++) if (!ab_stricmp(e->osrc[k], j->src[i])) found = TRUE;
+        if (!found) return TRUE;
+    }
+    return FALSE;
 }
 
 static void ed_refresh_srcs(Ed *e, Job *j, struct Window *w)
@@ -900,6 +644,8 @@ static BOOL edit_job(struct Gui *g, const char *name)
         e->xpklabels[e->nxpk + 1] = NULL;
     }
     ed_srcs(e, j);
+    e->onsrc = j->nsrc;
+    memcpy(e->osrc, j->src, sizeof(e->osrc));
 
     iw = ww - g->bor_l - g->bor_r;
     colw = (UWORD)((iw - pad * 3) * 46 / 100);         /* the right column gets more */
@@ -926,15 +672,10 @@ static BOOL edit_job(struct Gui *g, const char *name)
     prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_PICK), EID_DESTPICK, PLACETEXT_IN, 0, 0, 0, 0);
     y += rh + pad + g->fh + 2;
     ng.ng_LeftEdge = lx; ng.ng_TopEdge = y; ng.ng_Width = colw; ng.ng_Height = 4 * (g->fh + 1) + 4;
-    prev = e->srcl = mk(prev, &ng, LISTVIEW_KIND, GS(MSG_ED_SOURCES), EID_SRCLIST, PLACETEXT_ABOVE, GTLV_Labels, (IPTR)&e->srcs, GTLV_ShowSelected, 0);
+    prev = e->srcl = mk(prev, &ng, LISTVIEW_KIND, GS(MSG_ED_SOURCES), EID_SRCLIST, PLACETEXT_ABOVE, GTLV_Labels, (IPTR)&e->srcs, GTLV_ReadOnly, TRUE);
     y += ng.ng_Height + pad;
-    {
-        UWORD b3 = (colw - 2 * pad) / 3;
-        ng.ng_TopEdge = y; ng.ng_Height = bh; ng.ng_Width = b3;
-        ng.ng_LeftEdge = lx;                 prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_ADD), EID_SRCADD, PLACETEXT_IN, 0, 0, 0, 0);
-        ng.ng_LeftEdge += b3 + pad;          prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_REMOVE), EID_SRCDEL, PLACETEXT_IN, 0, 0, 0, 0);
-        ng.ng_LeftEdge += b3 + pad;          prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_SELECT), EID_SELECT, PLACETEXT_IN, 0, 0, 0, 0);
-    }
+    ng.ng_TopEdge = y; ng.ng_Height = bh; ng.ng_Width = colw; ng.ng_LeftEdge = lx;
+    prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_CHOOSE), EID_SELECT, PLACETEXT_IN, 0, 0, 0, 0);
     y += bh + pad;
     ng.ng_Height = rh; ng.ng_LeftEdge = lx + lbl; ng.ng_Width = colw - lbl; ng.ng_TopEdge = y;
     prev = e->pattern = mk(prev, &ng, STRING_KIND, GS(MSG_ED_PATTERN), EID_PATTERN, PLACETEXT_LEFT, GTST_String, (IPTR)j->pattern, GTST_MaxChars, 255);
@@ -1028,14 +769,12 @@ static BOOL edit_job(struct Gui *g, const char *name)
         Move(rp, rx, yr - 3 * (g->fh + 3 + pad) - 2 - g->fh + g->baseline);
         Text(rp, (CONST_STRPTR)h, strlen(h));
     }
-    e->srcsel = -1;
 
     while (!done) {
         struct IntuiMessage *m;
         WaitPort(w->UserPort);
         while (!done && (m = GT_GetIMsg(w->UserPort)) != NULL) {
             ULONG cls = m->Class;
-            UWORD code = m->Code;
             struct Gadget *gad = (struct Gadget *)m->IAddress;
             GT_ReplyIMsg(m);
             if (cls == IDCMP_CLOSEWINDOW) { done = TRUE; break; }
@@ -1047,39 +786,11 @@ static BOOL edit_job(struct Gui *g, const char *name)
                 if (pick_drawer(w, GS(MSG_ASL_DEST), gad_string(e->dest), p, sizeof(p))) tag_set(e->dest, w, GTST_String, (IPTR)p);
                 break;
             }
-            case EID_SRCLIST: e->srcsel = code; break;
-            case EID_SRCADD: {
-                char p[256];
-                if (j->nsrc >= AB_MAXSRC) break;
-                if (pick_drawer(w, GS(MSG_ASL_SOURCE), NULL, p, sizeof(p))) {
-                    ab_strlcpy(j->src[j->nsrc++], p, sizeof(j->src[0]));
-                    ed_refresh_srcs(e, j, w);
-                }
-                break;
-            }
-            case EID_SRCDEL:
-                if (e->srcsel >= 0 && e->srcsel < j->nsrc) {
-                    memmove(j->src[e->srcsel], j->src[e->srcsel + 1], sizeof(j->src[0]) * (ULONG)(j->nsrc - e->srcsel - 1));
-                    j->nsrc--;
-                    e->srcsel = -1;
-                    ed_refresh_srcs(e, j, w);
-                }
-                break;
             case EID_SELECT: {
-                Browser *b;
-                char err[120];
-                if (!j->nsrc) { tell(w, GS(MSG_ERR_NOSRC)); break; }
-                b = (Browser *)AllocVec(sizeof(Browser), MEMF_PUBLIC | MEMF_CLEAR);
-                if (!b) break;
-                ab_strlcpy(j->pattern, gad_string(e->pattern), sizeof(j->pattern));
-                (void)err;
-                b->g = g;
-                b->rules = j;
-                b->nroots = j->nsrc;
-                for (i = 0; i < j->nsrc; i++) ab_strlcpy(b->roots[i], j->src[i], sizeof(b->roots[0]));
-                if (e->srcsel >= 0 && e->srcsel < j->nsrc) ab_strlcpy(b->cur, j->src[e->srcsel], sizeof(b->cur));
-                browse(g, b, GS(MSG_TITLE_SELECT), NULL);
-                FreeVec(b);
+                TreeEnv te;
+                tree_env(g, &te);
+                ed_filters(e, j, w);
+                if (seltree_job(&te, j)) ed_refresh_srcs(e, j, w);
                 drain(w);
                 break;
             }
@@ -1091,6 +802,7 @@ static BOOL edit_job(struct Gui *g, const char *name)
                     job_path(j->name, p, sizeof(p));
                     if (plat_exists(p)) { tell(w, GS(MSG_ERR_EXISTS)); break; }
                 }
+                if (oldname[0] && e->onsrc && ed_src_changed(e, j)) tell(w, GS(MSG_ED_SRCCHANGED));
                 if (!job_save_named(j)) { tell(w, GS(MSG_ERR_SAVE)); break; }
                 if (oldname[0] && ab_stricmp(oldname, j->name)) job_delete_named(oldname);
                 saved = done = TRUE;
@@ -1120,7 +832,6 @@ static void restore_window(struct Gui *g, const char *jobname)
 {
     Job *j = (Job *)AllocVec(sizeof(Job), MEMF_PUBLIC | MEMF_CLEAR);
     Job *rules = (Job *)AllocVec(sizeof(Job), MEMF_PUBLIC | MEMF_CLEAR);
-    Browser *b = (Browser *)AllocVec(sizeof(Browser), MEMF_PUBLIC | MEMF_CLEAR);
     char *jobdir = (char *)AllocVec(AB_PATHLEN * 2, MEMF_PUBLIC | MEMF_CLEAR), *catpath;
     BakList l;
     struct List bl;
@@ -1136,7 +847,7 @@ static void restore_window(struct Gui *g, const char *jobname)
     LONG cur = -1, i;
     BOOL done = FALSE, listed = FALSE, def_include = TRUE;
 
-    if (!j || !rules || !b || !jobdir) goto out;
+    if (!j || !rules || !jobdir) goto out;
     catpath = jobdir + AB_PATHLEN;
     if (!job_load_named(j, jobname)) { tell(g->win, GS(MSG_ERR_LOADJOB)); goto out; }
     job_dir(j, jobdir, AB_PATHLEN);
@@ -1238,13 +949,9 @@ static void restore_window(struct Gui *g, const char *jobname)
                 if (!h || cur < 0) { if (h) mem_free(h); break; }
                 repo_catpath(jobdir, &l.b[bi], catpath, AB_PATHLEN);
                 if (cat_peek(catpath, h, &cnt)) {
-                    memset(b, 0, sizeof(*b));
-                    b->g = g;
-                    b->rules = rules;
-                    b->catpath = catpath;
-                    b->nroots = h->nsrc;
-                    for (i = 0; i < h->nsrc; i++) ab_strlcpy(b->roots[i], h->src[i].spec, sizeof(b->roots[0]));
-                    browse(g, b, GS(MSG_TITLE_MARK), &def_include);
+                    TreeEnv te;
+                    tree_env(g, &te);
+                    seltree_restore(&te, catpath, h, rules, &def_include);
                     drain(w);
                     snprintf(infotext, sizeof(infotext), GS(def_include ? MSG_RESTORE_MARKED_ALL : MSG_RESTORE_MARKED), (LONG)rules->nrules);
                     tag_set(g_info, w, GTTX_Text, (IPTR)infotext);
@@ -1305,7 +1012,6 @@ out:
     if (listed) repo_free(&l);
     if (j) { job_free(j); FreeVec(j); }
     if (rules) { job_free(rules); FreeVec(rules); }
-    if (b) FreeVec(b);
     if (jobdir) FreeVec(jobdir);
     drain(g->win);
 }

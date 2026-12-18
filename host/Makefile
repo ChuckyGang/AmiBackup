@@ -15,7 +15,7 @@ amibackup: $(SRCS) $(wildcard ../src/*.h) amiga_compat.h
 # Linux window: the Amiga GUI source (../src/gui.c) on the Intuition /
 # GadTools layer over SDL2 in gui/.  With arguments it is the CLI.
 STRINGS_H = ../src/amibackup_strings.h
-GSRCS  = $(CORESRC) ../src/gui.c plat_host.c amiga_shim.c host_rdargs.c host_locale.c \
+GSRCS  = $(CORESRC) ../src/gui.c ../src/seltree.c plat_host.c amiga_shim.c host_rdargs.c host_locale.c \
          host_main.c gui/host_gui.c gui/host_gadtools.c gui/host_req.c gui/host_guimain.c
 GHDRS  = $(wildcard gui/*.h) $(wildcard ../src/*.h) $(STRINGS_H)
 SDL_CFLAGS := $(shell sdl2-config --cflags 2>/dev/null)

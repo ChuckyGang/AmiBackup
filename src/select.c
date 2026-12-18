@@ -3,7 +3,9 @@
  *
  * Path rules: an Include or Exclude path applies to itself and everything
  * below it; the longest matching rule wins; what no rule covers gets the
- * default.  After that the pattern, size and DataTypes filters apply.
+ * default.  After that the pattern, size and DataTypes filters apply,
+ * except to an object that has an Include rule of its own (the window's
+ * way to keep one file the filters would skip).
  */
 #include "ab.h"
 
@@ -26,7 +28,12 @@ static ULONG rule_len(const char *r)
 static BOOL covers(const char *rule, ULONG l, const char *path)
 {
     if (ab_strnicmp(rule, path, l)) return FALSE;
-    return path[l] == 0 || path[l] == '/' || rule[l - 1] == ':';
+    return path[l] == 0 || path[l] == '/' || rule[l - 1] == ':' || rule[l - 1] == '/';
+}
+
+BOOL sel_covers(const char *rule, const char *path)
+{
+    return covers(rule, rule_len(rule), path);
 }
 
 LONG sel_path(const Select *s, const char *full, BOOL *below)
@@ -49,20 +56,29 @@ LONG sel_path(const Select *s, const char *full, BOOL *below)
     return dec;
 }
 
-BOOL sel_filtered(const Select *s, const char *full, const PInfo *pi)
+LONG sel_filter_reason(const Select *s, const char *full, const PInfo *pi)
 {
     const Job *j = s->job;
-    if (!j) return FALSE;
-    if (j->pattern[0] && pat_match(j->pattern, pi->name)) return TRUE;
+    if (!j) return SKIP_NONE;
+    if (j->pattern[0] && pat_match(j->pattern, pi->name)) return SKIP_PATTERN;
     if (pi->type == REC_FILE || pi->type == REC_HARDFILE) {
-        if (j->maxkb && pi->size / 1024 >= j->maxkb && pi->size > j->maxkb * 1024) return TRUE;
+        if (j->maxkb && pi->size / 1024 >= j->maxkb && pi->size > j->maxkb * 1024) return SKIP_SIZE;
         if (j->types) {
             ULONG g = plat_dtgroup(full);
             LONG i;
             if (g)
                 for (i = 0; i < DT_COUNT; i++)
-                    if ((j->types & (1UL << i)) && g == ab_dtgids[i]) return TRUE;
+                    if ((j->types & (1UL << i)) && g == ab_dtgids[i]) return SKIP_TYPE + i;
         }
     }
-    return FALSE;
+    return SKIP_NONE;
+}
+
+BOOL sel_filtered(const Select *s, const char *full, const PInfo *pi)
+{
+    LONG r;
+    if (!s->job) return FALSE;
+    r = job_find_rule(s->job, full);
+    if (r >= 0 && s->job->rules[r].include) return FALSE;      /* kept on purpose */
+    return sel_filter_reason(s, full, pi) != SKIP_NONE;
 }

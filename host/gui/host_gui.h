@@ -138,6 +138,9 @@ void  ReleasePen(struct ColorMap *cm, ULONG pen);
 #define HIGHLIGHTTEXTPEN 8
 #define NUMDRIPENS       12
 struct DrawInfo { UWORD dri_Version, dri_NumPens; UWORD *dri_Pens; struct TextFont *dri_Font; };
+struct Screen;
+struct DrawInfo *GetScreenDrawInfo(struct Screen *scr);
+void FreeScreenDrawInfo(struct Screen *scr, struct DrawInfo *dri);
 
 struct Screen {
     WORD  LeftEdge, TopEdge, Width, Height;

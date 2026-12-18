@@ -434,3 +434,18 @@ BOOL plat_start_daemon(void)
     }
     return TRUE;
 }
+
+LONG plat_volumes(char name[][64], char dev[][32], LONG max)
+{
+    const char *e = getenv("AMIBACKUP_ROOTS");
+    LONG n = 0;
+    if (!e || !*e) e = "/";
+    while (*e && n < max) {
+        const char *end = strchr(e, ';');
+        size_t l = end ? (size_t)(end - e) : strlen(e);
+        if (l && l < 64) { memcpy(name[n], e, l); name[n][l] = 0; dev[n][0] = 0; n++; }
+        e += l;
+        if (*e == ';') e++;
+    }
+    return n;
+}

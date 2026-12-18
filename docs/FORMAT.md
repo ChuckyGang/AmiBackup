@@ -287,4 +287,6 @@ marked *(list)*.
 A path in `Include`/`Exclude` applies to everything below it. When rules
 overlap, the longest (most specific) path wins; what no rule covers is
 included. `ExcludePattern`, `ExcludeType` and `MaxFileSize` apply after
-that, to everything.
+that, to everything, except to an object that has an `Include` rule on
+exactly its own path: that one is kept. A directory the filters skip is
+skipped with everything in it.
