@@ -445,3 +445,6 @@ A name cannot contain / or :.
 ;
 MSG_PICK_MKFAIL
 Cannot create %s.
+;
+MSG_DONE_STOPPED
+Stopped. What was restored so far stays; run it again to finish.

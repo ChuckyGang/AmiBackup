@@ -1053,6 +1053,8 @@ static void script_click(int x, int y)
     hg_mouse_up(x, y, 0);
 }
 
+static int hg_script_async;
+
 /* One script line.  Returns FALSE when the script has ended. */
 static BOOL hg_script_step(void)
 {
@@ -1070,6 +1072,8 @@ static BOOL hg_script_step(void)
     if (a) *a++ = '\0'; else a = line + strlen(line);
 
     if (!line[0] || line[0] == '#') return TRUE;
+    if (!strcmp(line, "async")) { hg_script_async = 1; return TRUE; }   /* also step while the program works */
+    if (!strcmp(line, "sync"))  { hg_script_async = 0; return TRUE; }
     if (!strcmp(line, "move") && sscanf(a, "%d %d", &x, &y) == 2) hg_mouse_move(x, y);
     else if (!strcmp(line, "down") && sscanf(a, "%d %d", &x, &y) == 2) hg_mouse_down(x, y, 0);
     else if (!strcmp(line, "up") && sscanf(a, "%d %d", &x, &y) == 2) hg_mouse_up(x, y, 0);
@@ -1225,6 +1229,7 @@ void hg_pump(int block, struct HWin *waitfor)
         while (SDL_PollEvent(&e)) { hg_sdl_event(&e); got = 1; }
     }
     if (block && waitfor && waitfor->qhead) return;
+    if (!block && hg_script && hg_script_async) hg_script_step();      /* e.g. press Stop mid-run */
 
     if (block && !got) {
         if (hg_script) {

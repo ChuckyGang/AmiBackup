@@ -196,6 +196,7 @@ const char *vr_errtext(LONG code)
     case VR_CRC:      return "checksum wrong";
     case VR_WRITE:    return "cannot write the restored file";
     case VR_NOXPK:    return "data is XPK packed, but xpkmaster.library (or the packer) is missing";
+    case VR_STOPPED:  return "stopped";
     default:          return "OK";
     }
 }
@@ -231,8 +232,10 @@ LONG vr_extract(VolReader *v, const CatHdr *h, const CatRec *r, PFile *dest, Rep
     if (b->err || strcmp(path, r->path)) return VR_BADENTRY;
 
     for (;;) {
-        ULONG n = bf_g32(b), raw = bf_g32(b), len = n & 0x7FFFFFFFUL;
+        ULONG n, raw, len;
         const UBYTE *data = v->in;
+        if (rep_aborted(rep)) return VR_STOPPED;           /* once per chunk */
+        n = bf_g32(b); raw = bf_g32(b); len = n & 0x7FFFFFFFUL;
         if (b->err) return VR_DATA;
         if (n == 0 && raw == 0) break;
         if (len > OUT_SIZE || raw > AB_CHUNK || raw == 0) return VR_DATA;

@@ -238,6 +238,11 @@ LONG restore_run(const RestoreOpts *o, Report *rep)
                 }
                 if (r->bref != BREF_NONE) e = vr_extract(&vr, h, r, f, rep);
                 pf_close(f);
+                if (e == VR_STOPPED) {                                   /* no half files */
+                    plat_delete(dest);
+                    rep_msg(rep, RL_ERROR, "Stopped");
+                    cat_close(&c); rc = RETURN_ERROR; goto out;
+                }
                 if (e != VR_OK) {
                     rep_msg(rep, RL_ERROR, "%s: %s", dest, vr_errtext(e));
                     failed++;
@@ -386,6 +391,7 @@ LONG restore_verify(const char *jobdir, const char *stamp, Report *rep)
         restore_srcpath(h, r, full, sizeof(full));
         rep_progress(rep, full, checked, bytes);
         e = vr_extract(&vr, h, r, NULL, rep);
+        if (e == VR_STOPPED) { rep_msg(rep, RL_ERROR, "Stopped"); rc = RETURN_ERROR; break; }
         checked++;
         bytes += r->size;
         if (e != VR_OK) { rep_msg(rep, RL_ERROR, "%s: %s", full, vr_errtext(e)); bad++; }

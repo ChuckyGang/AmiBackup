@@ -29,7 +29,7 @@ SPACE = 'key 32'
 MAIN_EDIT, MAIN_FULL, MAIN_INCR, MAIN_RESTORE = 3, 5, 6, 7
 ED_SELECT, ED_KEEP, ED_SAVE = 204, 221, 232
 TREE_DONE = 406
-RS_FILES, RS_TOPICK, RS_RESTORE, RS_CLOSE = 301, 304, 307, 308
+RS_FILES, RS_TO, RS_TOPICK, RS_RESTORE, RS_STOP, RS_CLOSE = 301, 303, 304, 307, 308, 309
 NAME_FIELD = 450
 
 def files_under(root):
@@ -111,6 +111,17 @@ def main():
     if r.returncode != 0:
         print('FAIL second run rc %d\n%s' % (r.returncode, r.stdout[-1500:])); fails += 1
 
+    # run 3: Stop in the restore window while a restore runs ("async": the
+    # script goes on while the program works)
+    out3 = os.path.join(Z, 'out3')
+    p3 = ['gadid %d' % MAIN_RESTORE, 'set %d %s' % (RS_TO, out3),
+          'async', 'gadid %d' % RS_RESTORE, 'gadid %d' % RS_STOP, 'sync',
+          'expect Stopped'] + shot('stopped') + ['gad OK', 'gadid %d' % RS_CLOSE, 'quit', '']
+    open(script, 'w').write('\n'.join(p3))
+    r = subprocess.run([GUI], env=env, capture_output=True, text=True, timeout=300)
+    if r.returncode != 0:
+        print('FAIL stop run rc %d\n%s' % (r.returncode, r.stdout[-1500:])); fails += 1
+
     jobdir = os.path.join(dest, 'Work')
     try:
         baks = abformat.check_jobdir(jobdir)
@@ -130,7 +141,7 @@ def main():
         print('FAIL restored %s, expected %s' % (sorted(got), sorted(expect))); fails += 1
 
     print('guitest: %s' % ('OK   tree: tick volume, untick dir, keep filtered file, second volume; '
-                           'full, incremental, restore tree, picker + new drawer' if not fails else '%d failure(s)' % fails))
+                           'full, incremental, restore tree, picker + new drawer, Stop' if not fails else '%d failure(s)' % fails))
     if not fails:
         shutil.rmtree(work)
     else:

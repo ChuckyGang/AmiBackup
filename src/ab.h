@@ -309,6 +309,7 @@ void  vr_free(VolReader *v);
 #define VR_CRC       4      /* CRC mismatch                            */
 #define VR_WRITE     5      /* writing the restored file failed        */
 #define VR_NOXPK     6      /* data is packed, no xpkmaster.library    */
+#define VR_STOPPED   7      /* Stop / Ctrl-C during the file           */
 LONG  vr_extract(VolReader *v, const CatHdr *h, const CatRec *r, PFile *dest, Report *rep);
 const char *vr_errtext(LONG code);
 

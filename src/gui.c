@@ -54,6 +54,9 @@ enum {
     GID_VERIFY, GID_PRUNE, GID_SCHED, GID_ABOUT, GID_STOP, GID_LOG, GID_INFO
 };
 
+/* the restore window's gadgets (poll() needs RID_STOP) */
+enum { RID_BACKUPS = 300, RID_FILES, RID_TARGET, RID_TO, RID_TOPICK, RID_OVERWRITE, RID_CHECK, RID_RESTORE, RID_STOP, RID_CLOSE };
+
 struct Line { struct Node node; char text[1]; };
 
 struct Gui {
@@ -62,6 +65,8 @@ struct Gui {
     UWORD          fh, cw, baseline, bor_l, bor_t, bor_r, bor_b;
     struct Window *win;
     struct Gadget *glist, *g_jobs, *g_info[5], *g_log, *g_stop, *g_sched;
+    struct Gadget *busyinfo;      /* a sub window's text line for the progress */
+    struct Gadget *busygads[4];   /* its buttons to grey out while busy, [0] = its Stop */
     struct List    jobl;
     struct Node    jobnode[MAXJOBS];
     char           jobname[MAXJOBS][32];
@@ -299,7 +304,7 @@ static void poll(struct Gui *g)
                 GT_BeginRefresh(ws[i]);
                 if (ws[i] == g->win) draw_status(g);
                 GT_EndRefresh(ws[i], TRUE);
-            } else if (c == IDCMP_GADGETUP && gad->GadgetID == GID_STOP) {
+            } else if (c == IDCMP_GADGETUP && (gad->GadgetID == GID_STOP || gad->GadgetID == RID_STOP)) {
                 g->stop = TRUE;
             } else if (c == IDCMP_CLOSEWINDOW) {
                 g->stop = TRUE;
@@ -327,6 +332,7 @@ static void gr_progress(Report *r, const char *what, ULONG files, ABQ bytes)
     ab_sizestr(bytes, sz, sizeof(sz));
     snprintf(s, sizeof(s), GS(MSG_STATUS_PROGRESS), files, sz, ab_basename(what));
     set_status(g, s);
+    if (g->busyinfo) tag_set(g->busyinfo, g->busywin, GTTX_Text, (IPTR)g->status);
     poll(g);
 }
 
@@ -352,7 +358,7 @@ static void busy(struct Gui *g, struct Window *w, BOOL on)
     struct Gadget *gad;
     g->busy = on;
     g->busywin = w;
-    g->stop = FALSE;
+    if (on) g->stop = FALSE;          /* kept after the run: was it stopped? */
     g->progcount = 0;
     for (gad = g->glist; gad; gad = gad->NextGadget) {
         ULONG i;
@@ -360,6 +366,10 @@ static void busy(struct Gui *g, struct Window *w, BOOL on)
             if (gad->GadgetID == ids[i]) disable(gad, g->win, on);
     }
     disable(g->g_stop, g->win, !on);
+    if (w != g->win) {
+        ULONG i;
+        for (i = 0; i < 4; i++) if (g->busygads[i]) disable(g->busygads[i], w, i == 0 ? !on : on);
+    }
     if (!on) lines_attach(g);
 }
 
@@ -803,7 +813,6 @@ out:
 /* ------------------------------------------------------------------ */
 /* restore window                                                      */
 /* ------------------------------------------------------------------ */
-enum { RID_BACKUPS = 300, RID_FILES, RID_TARGET, RID_TO, RID_TOPICK, RID_OVERWRITE, RID_CHECK, RID_RESTORE, RID_CLOSE };
 
 static void restore_window(struct Gui *g, const char *jobname)
 {
@@ -814,7 +823,7 @@ static void restore_window(struct Gui *g, const char *jobname)
     struct List bl;
     struct Node *bn = NULL;
     char (*bt)[80] = NULL;
-    struct Gadget *gl = NULL, *prev, *g_bak, *g_target, *g_to, *g_ow, *g_info;
+    struct Gadget *gl = NULL, *prev, *g_bak, *g_target, *g_to, *g_ow, *g_info, *g_check, *g_rest, *g_stp, *g_files;
     struct NewGadget ng;
     struct Window *w = NULL;
     static char *targetl[3], *owl[4];
@@ -869,7 +878,7 @@ static void restore_window(struct Gui *g, const char *jobname)
     prev = g_info = mk(prev, &ng, TEXT_KIND, NULL, 0, 0, GTTX_Text, (IPTR)infotext, GTTX_Border, TRUE);
     y += g->fh + 4 + pad;
     ng.ng_TopEdge = y; ng.ng_Height = bh; ng.ng_Width = 16 * g->cw;
-    prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_FILES), RID_FILES, PLACETEXT_IN, 0, 0, 0, 0);
+    prev = g_files = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_FILES), RID_FILES, PLACETEXT_IN, 0, 0, 0, 0);
     y += bh + pad;
     ng.ng_LeftEdge = x0 + lbl; ng.ng_TopEdge = y; ng.ng_Width = 22 * g->cw;
     prev = g_target = mk(prev, &ng, CYCLE_KIND, GS(MSG_RESTORE_TARGET), RID_TARGET, PLACETEXT_LEFT, GTCY_Labels, (IPTR)targetl, GTCY_Active, 1);
@@ -883,11 +892,12 @@ static void restore_window(struct Gui *g, const char *jobname)
     prev = g_ow = mk(prev, &ng, CYCLE_KIND, GS(MSG_RESTORE_OVERWRITE), RID_OVERWRITE, PLACETEXT_LEFT, GTCY_Labels, (IPTR)owl, GTCY_Active, 0);
     y += bh + pad;
     {
-        UWORD b3 = (iw - 4 * pad) / 3;
-        ng.ng_TopEdge = y; ng.ng_Width = b3;
-        ng.ng_LeftEdge = x0;            prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_CHECK), RID_CHECK, PLACETEXT_IN, 0, 0, 0, 0);
-        ng.ng_LeftEdge += b3 + pad;     prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_DORESTORE), RID_RESTORE, PLACETEXT_IN, 0, 0, 0, 0);
-        ng.ng_LeftEdge += b3 + pad;     prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_CLOSE), RID_CLOSE, PLACETEXT_IN, 0, 0, 0, 0);
+        UWORD b4 = (iw - 5 * pad) / 4;
+        ng.ng_TopEdge = y; ng.ng_Width = b4;
+        ng.ng_LeftEdge = x0;            prev = g_check = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_CHECK), RID_CHECK, PLACETEXT_IN, 0, 0, 0, 0);
+        ng.ng_LeftEdge += b4 + pad;     prev = g_rest = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_DORESTORE), RID_RESTORE, PLACETEXT_IN, 0, 0, 0, 0);
+        ng.ng_LeftEdge += b4 + pad;     prev = g_stp = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_STOP), RID_STOP, PLACETEXT_IN, GA_Disabled, TRUE, 0, 0);
+        ng.ng_LeftEdge += b4 + pad;     prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_CLOSE), RID_CLOSE, PLACETEXT_IN, 0, 0, 0, 0);
     }
     y += bh + pad;
     if (!prev) goto out;
@@ -964,13 +974,20 @@ static void restore_window(struct Gui *g, const char *jobname)
                 o.overwrite = gad_cycle(g_ow, w);
                 o.check_only = gad->GadgetID == RID_CHECK;
                 grep_init(&gr, g);
+                g->busyinfo = g_info;
+                g->busygads[0] = g_stp; g->busygads[1] = g_check; g->busygads[2] = g_rest; g->busygads[3] = g_files;
                 busy(g, w, TRUE);
                 rc = restore_run(&o, &gr.r);
                 busy(g, w, FALSE);
+                g->busyinfo = NULL;
+                memset(g->busygads, 0, sizeof(g->busygads));
                 xpk_close();
-                snprintf(msg, sizeof(msg), GS(rc == RETURN_OK ? MSG_DONE_OK : rc == RETURN_WARN ? MSG_DONE_WARN : MSG_DONE_ERR),
-                         gr.r.warnings, gr.r.errors);
+                if (g->stop && !g->quit) snprintf(msg, sizeof(msg), "%s", GS(MSG_DONE_STOPPED));
+                else snprintf(msg, sizeof(msg), GS(rc == RETURN_OK ? MSG_DONE_OK : rc == RETURN_WARN ? MSG_DONE_WARN : MSG_DONE_ERR),
+                              gr.r.warnings, gr.r.errors);
                 set_status(g, msg);
+                ab_strlcpy(infotext, msg, sizeof(infotext));
+                tag_set(g_info, w, GTTX_Text, (IPTR)infotext);
                 if (g->quit) done = TRUE;
                 else if (!o.check_only) tell(w, msg);
                 break;
