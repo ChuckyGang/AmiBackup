@@ -25,7 +25,7 @@ job:
 
     <Destination>/<JobName>/
         Job                         copy of the job settings (text, see 6)
-        AmiBackup.log               a text log, one block per run
+        AmiBackup.log               a text log, one block per run (newest 128 KB kept)
         20261218-030000-F.cat       catalog of a full backup
         20261218-030000-F.001       its first archive volume
         20261218-030000-F.002       its second archive volume

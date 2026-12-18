@@ -127,7 +127,7 @@ static BOOL copy_file(const char *from, const char *to)
     return ok;
 }
 
-LONG restore_run(const RestoreOpts *o, Report *rep)
+static LONG do_restore(const RestoreOpts *o, Report *rep)
 {
     Catalog c;
     CatHdr *h;
@@ -367,7 +367,7 @@ LONG restore_list(const char *jobdir, const char *stamp, const char *pattern, Re
 }
 
 /* ---- verify -------------------------------------------------------- */
-LONG restore_verify(const char *jobdir, const char *stamp, Report *rep)
+static LONG do_verify(const char *jobdir, const char *stamp, Report *rep)
 {
     Catalog c;
     CatHdr *h = (CatHdr *)mem_alloc(sizeof(CatHdr));
@@ -406,5 +406,31 @@ LONG restore_verify(const char *jobdir, const char *stamp, Report *rep)
     if (bad) rc = RETURN_ERROR;
     vr_free(&vr);
     mem_free(h); mem_free(r);
+    return rc;
+}
+
+/* the same, written to the job log too */
+LONG restore_run(const RestoreOpts *o, Report *rep)
+{
+    char what[AB_PATHLEN + 80];
+    BOOL opened;
+    LONG rc;
+    snprintf(what, sizeof(what), "%s of %s, backup %s, to %s", o->check_only ? "Restore check" : "Restore",
+             ab_basename(o->jobdir), o->stamp ? o->stamp : "newest", o->to ? o->to : "the original places");
+    opened = joblog_begin(o->jobdir, rep, what);
+    rc = do_restore(o, rep);
+    joblog_end(rep, opened);
+    return rc;
+}
+
+LONG restore_verify(const char *jobdir, const char *stamp, Report *rep)
+{
+    char what[80];
+    BOOL opened;
+    LONG rc;
+    snprintf(what, sizeof(what), "Verify of %s, %s", ab_basename(jobdir), stamp ? stamp : "all backups");
+    opened = joblog_begin(jobdir, rep, what);
+    rc = do_verify(jobdir, stamp, rep);
+    joblog_end(rep, opened);
     return rc;
 }

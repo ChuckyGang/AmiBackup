@@ -436,6 +436,7 @@ LONG backup_run(const Job *j, LONG mode, Report *rep, BackupStats *st)
     lock = plat_lockfile(path);
     if (!lock) { rep_msg(rep, RL_ERROR, "Another backup of %s is running", j->name); goto out; }
     ab_join(path, AB_PATHLEN, jobdir, "AmiBackup.log");
+    joblog_trim(path);
     log = pf_open(path, PF_APPEND);
     if (rep) rep->log = log;
 

@@ -294,6 +294,25 @@ def t_prune():
     left = os.listdir(e.jobdir)
     assert not any(n.startswith('20261201') for n in left), left
 
+def t_joblog():
+    e = Env('joblog'); rng = random.Random(16)
+    fill_tree(e.src, rng, 5)
+    e.job(KeepFull=1)
+    e.run(e.name, 'FULL')
+    restore_cmp(e, label='joblog')
+    e.run(e.name, 'VERIFY'); e.run(e.name, 'PRUNE')
+    log = os.path.join(e.jobdir, 'AmiBackup.log')
+    text = open(log, encoding='latin-1').read()
+    for want in ('=== Full backup of', '=== Restore of', '=== Verify of', '=== Prune of', 'set(s) deleted'):
+        assert want in text, (want, text)
+    # past 256 KB the next run keeps the newest 128 KB, from a line start
+    with open(log, 'a') as f:
+        for i in range(6000): f.write('filler line %05d %s\n' % (i, 'x' * 40))
+    e.run(e.name, 'VERIFY')
+    data = open(log, 'rb').read()
+    assert 128 * 1024 - 100 < len(data) < 128 * 1024 + 4096, len(data)
+    assert data.startswith(b'filler line ') and data.rstrip().endswith(b'bad'), data[:40] + data[-60:]
+
 def t_interrupted():
     e = Env('interrupt'); rng = random.Random(7)
     fill_tree(e.src, rng, 30)

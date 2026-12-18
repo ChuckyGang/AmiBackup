@@ -339,6 +339,16 @@ void  repo_catpath(const char *jobdir, const BakInfo *b, char *buf, ULONG size);
 LONG  repo_cleanup(const char *jobdir, Report *rep);
 /* Keep the newest `keep` sets.  Returns the number of sets deleted. */
 LONG  repo_prune(const char *jobdir, LONG keep, Report *rep);
+
+/* The job log, <jobdir>/AmiBackup.log.  joblog_trim keeps the newest
+ * JOBLOG_KEEP bytes once it passes JOBLOG_MAX.  joblog_begin opens it for
+ * a run and writes "=== what, date ==="; it does nothing (FALSE) when a
+ * log is already open, e.g. the prune inside a backup. */
+#define JOBLOG_MAX  (256L * 1024)
+#define JOBLOG_KEEP (128L * 1024)
+void  joblog_trim(const char *path);
+BOOL  joblog_begin(const char *jobdir, Report *rep, const char *what);
+void  joblog_end(Report *rep, BOOL opened);
 /* Delete one set (the full backup with this stamp and its incrementals). */
 BOOL  repo_delete_set(const char *jobdir, const char *setstamp, Report *rep);
 /* The newest backup made at or before `when` (NULL = newest at all). */

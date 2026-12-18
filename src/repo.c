@@ -207,7 +207,7 @@ BOOL repo_delete_set(const char *jobdir, const char *setstamp, Report *rep)
     return ok;
 }
 
-LONG repo_prune(const char *jobdir, LONG keep, Report *rep)
+static LONG do_prune(const char *jobdir, LONG keep, Report *rep)
 {
     BakList l;
     char (*sets)[AB_STAMPLEN];
@@ -233,4 +233,73 @@ LONG repo_prune(const char *jobdir, LONG keep, Report *rep)
     mem_free(sets);
     repo_free(&l);
     return deleted;
+}
+
+LONG repo_prune(const char *jobdir, LONG keep, Report *rep)
+{
+    char what[64];
+    BOOL opened;
+    LONG n;
+    snprintf(what, sizeof(what), "Prune of %s, keeping %ld full set(s)", ab_basename(jobdir), keep);
+    opened = joblog_begin(jobdir, rep, what);
+    n = do_prune(jobdir, keep, rep);
+    if (opened) rep_msg(rep, RL_INFO, "%ld set(s) deleted", n);
+    joblog_end(rep, opened);
+    return n;
+}
+
+/* ------------------------------------------------------------------ */
+/* the job log                                                         */
+/* ------------------------------------------------------------------ */
+void joblog_trim(const char *path)
+{
+    char tmp[AB_PATHLEN];
+    PFile *f, *o;
+    char *buf;
+    LONG size, got, i = 0;
+    plat_quiet(TRUE);
+    f = pf_open(path, PF_READ);
+    plat_quiet(FALSE);
+    if (!f) return;
+    size = pf_size(f);
+    if (size <= JOBLOG_MAX || !(buf = (char *)mem_alloc(JOBLOG_KEEP))) { pf_close(f); return; }
+    got = pf_seek(f, size - JOBLOG_KEEP) ? pf_read(f, buf, JOBLOG_KEEP) : -1;
+    pf_close(f);
+    if (got > 0) {
+        while (i < got && buf[i] != '\n') i++;          /* start at a whole line */
+        i++;
+        ab_strlcpy(tmp, path, sizeof(tmp));
+        ab_strlcat(tmp, ".tmp", sizeof(tmp));
+        o = pf_open(tmp, PF_WRITE);
+        if (o) {
+            BOOL ok = i >= got || pf_write(o, buf + i, got - i) == got - i;
+            pf_close(o);
+            if (ok && plat_delete(path) && plat_rename(tmp, path)) { mem_free(buf); return; }
+            plat_delete(tmp);
+        }
+    }
+    mem_free(buf);
+}
+
+BOOL joblog_begin(const char *jobdir, Report *rep, const char *what)
+{
+    char path[AB_PATHLEN], dt[40];
+    ABDate now;
+    if (!rep || rep->log) return FALSE;
+    ab_join(path, sizeof(path), jobdir, "AmiBackup.log");
+    joblog_trim(path);
+    plat_quiet(TRUE);
+    rep->log = pf_open(path, PF_APPEND);
+    plat_quiet(FALSE);
+    if (!rep->log) return FALSE;
+    plat_now(&now);
+    ab_datestr(&now, dt, sizeof(dt));
+    rep_msg(rep, RL_INFO, "");
+    rep_msg(rep, RL_INFO, "=== %s, %s ===", what, dt);
+    return TRUE;
+}
+
+void joblog_end(Report *rep, BOOL opened)
+{
+    if (opened && rep && rep->log) { pf_close(rep->log); rep->log = NULL; }
 }
