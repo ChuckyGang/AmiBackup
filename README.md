@@ -102,7 +102,8 @@ Run >NIL: Work:Tools/AmiBackup SCHEDULER QUIET
 
 Job settings are kept in `ENVARC:AmiBackup/<name>.job`. Each job
 directory at the destination also holds a copy (`Job`), plus a plain-text
-log (`AmiBackup.log`).
+log (`AmiBackup.log`) of every backup run, scheduled ones included;
+**View log** in the main window shows its newest part.
 
 ### Shell
 

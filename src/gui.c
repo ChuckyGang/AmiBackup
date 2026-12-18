@@ -51,7 +51,7 @@
 /* ------------------------------------------------------------------ */
 enum {
     GID_JOBS = 1, GID_NEW, GID_EDIT, GID_DELETE, GID_FULL, GID_INCR, GID_RESTORE,
-    GID_VERIFY, GID_PRUNE, GID_SCHED, GID_ABOUT, GID_STOP, GID_LOG, GID_INFO
+    GID_VERIFY, GID_PRUNE, GID_SCHED, GID_ABOUT, GID_STOP, GID_LOG, GID_INFO, GID_VIEWLOG, LID_LIST, LID_CLOSE
 };
 
 /* the restore window's gadgets (poll() needs RID_STOP) */
@@ -354,7 +354,7 @@ static void grep_init(struct GRep *gr, struct Gui *g)
 
 static void busy(struct Gui *g, struct Window *w, BOOL on)
 {
-    static const UWORD ids[] = { GID_NEW, GID_EDIT, GID_DELETE, GID_FULL, GID_INCR, GID_RESTORE, GID_VERIFY, GID_PRUNE, GID_SCHED };
+    static const UWORD ids[] = { GID_NEW, GID_EDIT, GID_DELETE, GID_FULL, GID_INCR, GID_RESTORE, GID_VERIFY, GID_PRUNE, GID_SCHED, GID_VIEWLOG };
     struct Gadget *gad;
     g->busy = on;
     g->busywin = w;
@@ -1100,6 +1100,121 @@ static void toggle_scheduler(struct Gui *g)
     update_sched_button(g);
 }
 
+/* ------------------------------------------------------------------ */
+/* the job's log (<dest>/<job>/AmiBackup.log, scheduled runs included) */
+/* ------------------------------------------------------------------ */
+#define LOG_SHOW 65536L                 /* the newest part of the file */
+
+static void log_add(struct List *l, LONG *n, const char *s, ULONG len, ULONG cols)
+{
+    BOOL first = TRUE;
+    if (cols < 20) cols = 20;
+    while (len > 0 || first) {
+        ULONG take = len, room = first ? cols : cols - 2, ind = first ? 0 : 2;
+        struct Node *nd;
+        if (take > room) {
+            take = room;
+            while (take > room / 2 && s[take] != ' ') take--;
+            if (s[take] != ' ') take = room;
+        }
+        nd = (struct Node *)AllocVec(sizeof(struct Node) + ind + take + 1, MEMF_PUBLIC | MEMF_CLEAR);
+        if (!nd) return;
+        nd->ln_Name = (char *)(nd + 1);
+        if (ind) memcpy(nd->ln_Name, "  ", 2);
+        memcpy(nd->ln_Name + ind, s, take);
+        AddTail(l, nd);
+        (*n)++;
+        s += take; len -= take;
+        while (len && *s == ' ') { s++; len--; }
+        first = FALSE;
+    }
+}
+
+static void log_window(struct Gui *g, const char *jobname)
+{
+    Job *j = (Job *)AllocVec(sizeof(Job), MEMF_PUBLIC | MEMF_CLEAR);
+    char *path = (char *)AllocVec(AB_PATHLEN, MEMF_PUBLIC | MEMF_CLEAR), *buf = NULL, title[80];
+    struct List l;
+    struct Node *nd;
+    struct Gadget *gl = NULL, *prev, *g_list;
+    struct NewGadget ng;
+    struct Window *w = NULL;
+    PFile *f = NULL;
+    LONG size, got = 0, n = 0, start, i, vis;
+    UWORD pad = 4, bh = g->fh + 4, ww = g->win_w, wh = g->win_h, iw, lh;
+    BOOL done = FALSE;
+
+    init_list(&l);
+    if (!j || !path) goto out;
+    if (!job_load_named(j, jobname)) { tell(g->win, GS(MSG_ERR_LOADJOB)); goto out; }
+    job_dir(j, path, AB_PATHLEN);
+    ab_join(path, AB_PATHLEN, path, "AmiBackup.log");
+    plat_quiet(TRUE);
+    f = pf_open(path, PF_READ);
+    plat_quiet(FALSE);
+    size = f ? pf_size(f) : -1;
+    if (size <= 0) { tell(g->win, GS(MSG_LOG_NONE)); goto out; }
+    start = size > LOG_SHOW ? size - LOG_SHOW : 0;
+    buf = (char *)AllocVec((ULONG)(size - start) + 1, MEMF_PUBLIC);
+    if (!buf || !pf_seek(f, start) || (got = pf_read(f, buf, size - start)) <= 0) { tell(g->win, GS(MSG_LOG_NONE)); goto out; }
+
+    iw = ww - g->bor_l - g->bor_r;
+    {
+        ULONG cols = (ULONG)((iw - 2 * pad - 28) / g->cw);
+        i = 0;
+        if (start > 0) {                                  /* begin at a whole line */
+            while (i < got && buf[i] != '\n') i++;
+            i++;
+            log_add(&l, &n, GS(MSG_LOG_OLDER), strlen(GS(MSG_LOG_OLDER)), cols);
+        }
+        while (i < got) {
+            LONG e = i;
+            while (e < got && buf[e] != '\n') e++;
+            log_add(&l, &n, buf + i, (ULONG)(e - i), cols);
+            i = e + 1;
+        }
+    }
+
+    if (!CreateContext(&gl)) goto out;
+    memset(&ng, 0, sizeof(ng));
+    ng.ng_VisualInfo = g->vi;
+    ng.ng_TextAttr = g->scr->Font;
+    lh = wh - g->bor_t - g->bor_b - 3 * pad - bh;
+    ng.ng_LeftEdge = g->bor_l + pad; ng.ng_TopEdge = g->bor_t + pad;
+    ng.ng_Width = iw - 2 * pad; ng.ng_Height = lh;
+    vis = (lh - 4) / (g->fh + 1);
+    prev = g_list = mk(gl, &ng, LISTVIEW_KIND, NULL, LID_LIST, 0, GTLV_Labels, (IPTR)&l, GTLV_ReadOnly, TRUE);
+    ng.ng_TopEdge = g->bor_t + 2 * pad + lh; ng.ng_Height = bh;
+    ng.ng_Width = 14 * g->cw; ng.ng_LeftEdge = ww - g->bor_r - pad - ng.ng_Width;
+    prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_CLOSE), LID_CLOSE, PLACETEXT_IN, 0, 0, 0, 0);
+    if (!prev) goto out;
+    snprintf(title, sizeof(title), GS(MSG_TITLE_LOG), jobname);
+    w = open_win(g, title, ww, wh, gl);
+    if (!w) goto out;
+    tag_set(g_list, w, GTLV_Top, n > vis ? n - vis : 0);          /* the newest run */
+    while (!done) {
+        struct IntuiMessage *m;
+        WaitPort(w->UserPort);
+        while (!done && (m = GT_GetIMsg(w->UserPort)) != NULL) {
+            ULONG cls = m->Class;
+            struct Gadget *gad = (struct Gadget *)m->IAddress;
+            GT_ReplyIMsg(m);
+            if (cls == IDCMP_CLOSEWINDOW) done = TRUE;
+            else if (cls == IDCMP_REFRESHWINDOW) { GT_BeginRefresh(w); GT_EndRefresh(w, TRUE); }
+            else if (cls == IDCMP_GADGETUP && gad->GadgetID == LID_CLOSE) done = TRUE;
+        }
+    }
+out:
+    if (w) CloseWindow(w);
+    if (gl) FreeGadgets(gl);
+    for (nd = l.lh_Head; nd->ln_Succ; ) { struct Node *nx = nd->ln_Succ; FreeVec(nd); nd = nx; }
+    if (f) pf_close(f);
+    if (buf) FreeVec(buf);
+    if (path) FreeVec(path);
+    if (j) FreeVec(j);
+    drain(g->win);
+}
+
 static void about(struct Gui *g)
 {
     char s[400];
@@ -1124,6 +1239,7 @@ static void handle(struct Gui *g, ULONG cls, UWORD code, struct Gadget *gad)
     case GID_PRUNE:   run_verify(g, TRUE); break;
     case GID_SCHED:   toggle_scheduler(g); break;
     case GID_ABOUT:   about(g); break;
+    case GID_VIEWLOG: if (g->sel >= 0 && g->sel < g->njobs) { char n[32]; ab_strlcpy(n, g->jobname[g->sel], sizeof(n)); log_window(g, n); } break;
     }
 }
 
@@ -1137,8 +1253,8 @@ static BOOL build_main(struct Gui *g)
     UWORD pad = 4, bh, bw, iw, y, x0, lvw, lvh, i, logh;
     static const LONG row1[6] = { MSG_BTN_NEW, MSG_BTN_EDIT, MSG_BTN_DELETE, MSG_BTN_FULL, MSG_BTN_INCR, MSG_BTN_RESTORE };
     static const UWORD id1[6] = { GID_NEW, GID_EDIT, GID_DELETE, GID_FULL, GID_INCR, GID_RESTORE };
-    static const LONG row2[5] = { MSG_BTN_VERIFY, MSG_BTN_PRUNE, MSG_BTN_SCHED, MSG_BTN_ABOUT, MSG_BTN_STOP };
-    static const UWORD id2[5] = { GID_VERIFY, GID_PRUNE, GID_SCHED, GID_ABOUT, GID_STOP };
+    static const LONG row2[6] = { MSG_BTN_VERIFY, MSG_BTN_PRUNE, MSG_BTN_SCHED, MSG_BTN_VIEWLOG, MSG_BTN_ABOUT, MSG_BTN_STOP };
+    static const UWORD id2[6] = { GID_VERIFY, GID_PRUNE, GID_SCHED, GID_VIEWLOG, GID_ABOUT, GID_STOP };
 
     g->win_w = g->scr->Width < 640 ? g->scr->Width : 640;
     g->win_h = g->scr->Height < 400 ? g->scr->Height - 2 : 400;
@@ -1176,8 +1292,8 @@ static BOOL build_main(struct Gui *g)
     }
     y += bh + pad;
     ng.ng_TopEdge = y;
-    for (i = 0; i < 5; i++) {
-        ng.ng_LeftEdge = x0 + (i == 4 ? 5 : i) * (bw + pad);
+    for (i = 0; i < 6; i++) {
+        ng.ng_LeftEdge = x0 + i * (bw + pad);
         prev = mk(prev, &ng, BUTTON_KIND, GS(row2[i]), id2[i], PLACETEXT_IN, GA_Disabled, id2[i] == GID_STOP, 0, 0);
         if (id2[i] == GID_STOP) g->g_stop = prev;
         if (id2[i] == GID_SCHED) g->g_sched = prev;

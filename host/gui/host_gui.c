@@ -1118,7 +1118,18 @@ static BOOL hg_script_step(void)
     }
     else if (!strcmp(line, "expect")) {           /* expect <text in the window title or body> */
         struct HWin *hw = hg_top;
-        if (!hw || (!strstr(hw->title, a) && !(hw->note && strstr(hw->note, a)))) {
+        int found = hw && (strstr(hw->title, a) || (hw->note && strstr(hw->note, a)));
+        if (hw && !found) {                                /* or a listview row */
+            struct Gadget *g;
+            for (g = hw->w.FirstGadget; g && !found; g = g->NextGadget) {
+                struct HGad *hg = (struct HGad *)g;
+                struct Node *n;
+                if (hg->kind != LISTVIEW_KIND || !hg->labels || hg->labels == HG_DETACHED) continue;
+                for (n = hg->labels->lh_Head; n && n->ln_Succ && !found; n = n->ln_Succ)
+                    if (n->ln_Name && strstr(n->ln_Name, a)) found = 1;
+            }
+        }
+        if (!found) {
             printf("gui-script: EXPECT FAILED: %s\n", a); hg_dump(); exit(3);
         }
     }

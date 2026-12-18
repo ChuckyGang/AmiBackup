@@ -448,3 +448,15 @@ Cannot create %s.
 ;
 MSG_DONE_STOPPED
 Stopped. What was restored so far stays; run it again to finish.
+;
+MSG_BTN_VIEWLOG
+View log
+;
+MSG_TITLE_LOG
+Log of %s
+;
+MSG_LOG_NONE
+This job has no log yet (or its destination is not mounted).
+;
+MSG_LOG_OLDER
+(older entries are in the log file)

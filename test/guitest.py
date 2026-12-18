@@ -114,7 +114,8 @@ def main():
     # run 3: Stop in the restore window while a restore runs ("async": the
     # script goes on while the program works)
     out3 = os.path.join(Z, 'out3')
-    p3 = ['gadid %d' % MAIN_RESTORE, 'set %d %s' % (RS_TO, out3),
+    p3 = ['gadid 15', 'expect Incremental backup of Work'] + shot('viewlog') + ['gadid 17',
+          'gadid %d' % MAIN_RESTORE, 'set %d %s' % (RS_TO, out3),
           'async', 'gadid %d' % RS_RESTORE, 'gadid %d' % RS_STOP, 'sync',
           'expect Stopped'] + shot('stopped') + ['gad OK', 'gadid %d' % RS_CLOSE, 'quit', '']
     open(script, 'w').write('\n'.join(p3))
@@ -141,7 +142,7 @@ def main():
         print('FAIL restored %s, expected %s' % (sorted(got), sorted(expect))); fails += 1
 
     print('guitest: %s' % ('OK   tree: tick volume, untick dir, keep filtered file, second volume; '
-                           'full, incremental, restore tree, picker + new drawer, Stop' if not fails else '%d failure(s)' % fails))
+                           'full, incremental, restore tree, picker + new drawer, Stop, View log' if not fails else '%d failure(s)' % fails))
     if not fails:
         shutil.rmtree(work)
     else:
