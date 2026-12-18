@@ -7,8 +7,9 @@ with two "volumes" A and B (AMIBACKUP_ROOTS):
   run 1  edit the job; in the selection tree tick volume A, untick A/Skip,
          tick A/junk.bak (grey: the job's pattern skips #?.bak), tick
          B/Music; set "keep 3 sets"; save; full backup
-  run 2  (after a change) incremental; restore the newest backup to a
-         directory, unticking A/Docs in the restore tree
+  run 2  (after a change) incremental; restore the newest backup,
+         unticking A/Docs in the restore tree, into a drawer made with
+         "New drawer..." in the directory picker (third root Z)
 
 then checks the job file, the backups (independent format reader) and the
 restored files.
@@ -28,7 +29,8 @@ SPACE = 'key 32'
 MAIN_EDIT, MAIN_FULL, MAIN_INCR, MAIN_RESTORE = 3, 5, 6, 7
 ED_SELECT, ED_KEEP, ED_SAVE = 204, 221, 232
 TREE_DONE = 406
-RS_FILES, RS_TO, RS_RESTORE, RS_CLOSE = 301, 303, 307, 308
+RS_FILES, RS_TOPICK, RS_RESTORE, RS_CLOSE = 301, 304, 307, 308
+NAME_FIELD = 450
 
 def files_under(root):
     out = {}
@@ -40,8 +42,9 @@ def files_under(root):
 def main():
     work = tempfile.mkdtemp(prefix='abgui_', dir=os.environ.get('AMIBACKUP_TEST_WORK'))
     shots = os.environ.get('SHOTS')
-    A, B, dest, jobs, out = (os.path.join(work, n) for n in ('A', 'B', 'dest', 'jobs', 'out'))
-    for d in (dest, jobs):
+    A, B, Z, dest, jobs = (os.path.join(work, n) for n in ('A', 'B', 'Z', 'dest', 'jobs'))
+    out = os.path.join(Z, 'out')
+    for d in (dest, jobs, Z):
         os.makedirs(d)
     os.makedirs(os.path.join(A, 'Docs', 'Old'))
     os.makedirs(os.path.join(A, 'Skip'))
@@ -79,12 +82,15 @@ def main():
     p2 += ['gadid %d' % MAIN_RESTORE] + shot('restore')
     p2 += ['gadid %d' % RS_FILES] + key(RIGHT) + key(DOWN) + [SPACE] + shot('restore_tree')
     p2 += ['gadid %d' % TREE_DONE]
-    p2 += ['set %d %s' % (RS_TO, out), 'gadid %d' % RS_RESTORE, 'gad OK'] + shot('after_restore')
+    # picker rows: A, B, Z -> Z, New drawer "out", OK
+    p2 += ['gadid %d' % RS_TOPICK] + key(DOWN, 2) + ['gad New drawer...'] + shot('newdrawer')
+    p2 += ['set %d out' % NAME_FIELD] + shot('picker') + ['gad OK']
+    p2 += ['gadid %d' % RS_RESTORE, 'gad OK'] + shot('after_restore')
     p2 += ['gadid %d' % RS_CLOSE, 'quit', '']
 
     script = os.path.join(work, 'gui.script')
     env = dict(os.environ, AMIBACKUP_GUI_HEADLESS='1', AMIBACKUP_GUI_SCRIPT=script,
-               AMIBACKUP_JOBS=jobs, AMIBACKUP_ROOTS=A + ';' + B)
+               AMIBACKUP_JOBS=jobs, AMIBACKUP_ROOTS=A + ';' + B + ';' + Z)
     fails = 0
 
     open(script, 'w').write('\n'.join(p1))
@@ -124,7 +130,7 @@ def main():
         print('FAIL restored %s, expected %s' % (sorted(got), sorted(expect))); fails += 1
 
     print('guitest: %s' % ('OK   tree: tick volume, untick dir, keep filtered file, second volume; '
-                           'full, incremental, restore tree' if not fails else '%d failure(s)' % fails))
+                           'full, incremental, restore tree, picker + new drawer' if not fails else '%d failure(s)' % fails))
     if not fails:
         shutil.rmtree(work)
     else:

@@ -21,6 +21,10 @@
  * size, DataTypes group) are drawn grey with the reason; ticking one
  * gives it an Include rule of its own, which overrides the filters.
  *
+ * seltree_pick() is the same tree with directories only and no boxes:
+ * the window's own directory requester (asl.library's left old lines in
+ * its list on a tall screen).
+ *
  * The list is drawn here (GadTools' listview has a single text colour);
  * the scroller and the buttons are GadTools gadgets.
  */
@@ -66,12 +70,16 @@ typedef struct TNode {
     UWORD  src;                   /* restore: the catalog source   */
 } TNode;
 
-enum { TID_SCROLL = 400, TID_INFO, TID_COLLAPSE, TID_ALL, TID_NONE, TID_CANCEL, TID_DONE };
+enum { TID_SCROLL = 400, TID_INFO, TID_COLLAPSE, TID_ALL, TID_NONE, TID_CANCEL, TID_DONE, TID_PATH, TID_NEW };
+enum { NID_NAME = 450, NID_OK, NID_CANCEL };
 
 typedef struct {
     const TreeEnv *env;
     struct Window *w;
-    struct Gadget *gl, *g_scroll, *g_info;
+    struct Gadget *gl, *g_scroll, *g_info, *g_path;
+    BOOL           pick;                    /* seltree_pick()            */
+    const char    *title;
+    LONG           synced;                  /* row the path field shows  */
     UWORD         *pen;
     UWORD          bx, by, bw, bh;          /* the bevel box             */
     UWORD          lx, ly, lw, rowh, nvis;  /* the rows inside it        */
@@ -180,11 +188,13 @@ static TNode *sort_chain(TNode *first)
     return x;
 }
 
-typedef struct { TNode *parent, *last; } Adder;
+typedef struct { TNode *parent, *last; BOOL dirs_only; } Adder;
 
 static void add_child(Adder *a, const char *name, UBYTE type, ULONG size)
 {
-    TNode *c = node_new(a->parent, name, type, size);
+    TNode *c;
+    if (a->dirs_only && type != REC_DIR) return;
+    c = node_new(a->parent, name, type, size);
     if (!c) return;
     if (a->last) a->last->next = c; else a->parent->child = c;
     a->last = c;
@@ -228,7 +238,7 @@ static void node_load(Tree *t, TNode *n)
     if (n->flags & TN_LOADED) return;
     n->flags |= TN_LOADED;
     if (n->flags & TN_MISSING) return;
-    a.parent = n; a.last = NULL;
+    a.parent = n; a.last = NULL; a.dirs_only = t->pick;
     plat_quiet(TRUE);
     if (t->restore) load_catalog(t, n, &a);
     else {
@@ -314,7 +324,7 @@ static UBYTE own_reason(Tree *t, TNode *n)
 static UBYTE grey_reason(Tree *t, TNode *n)
 {
     UBYTE r;
-    if (t->restore || !n->parent) return 0;
+    if (t->restore || t->pick || !n->parent) return 0;
     r = own_reason(t, n);
     if (r) {
         node_path(n, t->path2, sizeof(t->path2));
@@ -419,6 +429,7 @@ static void toggle(Tree *t, TNode *n)
 /* ------------------------------------------------------------------ */
 static void update_info(Tree *t)
 {
+    if (t->pick) return;
     if (t->restore)
         snprintf(t->info, sizeof(t->info), GS(*t->def_include ? MSG_RESTORE_MARKED_ALL : MSG_RESTORE_MARKED), (LONG)t->job->nrules);
     else
@@ -465,7 +476,7 @@ static void row_geom(Tree *t, const TNode *n, LONG *ex, LONG *cx, LONG *nx)
 {
     *ex = t->lx + 2 + (LONG)n->depth * t->rowh;
     *cx = *ex + t->rowh;
-    *nx = *cx + t->rowh + 6;
+    *nx = t->pick ? *cx + 2 : *cx + t->rowh + 6;
 }
 
 static void draw_row(Tree *t, LONG vis)
@@ -510,8 +521,8 @@ static void draw_row(Tree *t, LONG vis)
 
     /* check box */
     node_path(n, t->path, sizeof(t->path));
-    st = grey ? ST_OFF : state(t, t->path);
-    if (cx + t->rowh < rx) {
+    st = grey || t->pick ? ST_OFF : state(t, t->path);
+    if (!t->pick && cx + t->rowh < rx) {
         LONG x0 = cx, y0 = y + 1, x1 = cx + t->rowh, y1 = y + t->rowh - 2;
         SetAPen(rp, t->pen[SHINEPEN]);
         RectFill(rp, x0 + 1, y0 + 1, x1 - 1, y1 - 1);
@@ -567,7 +578,7 @@ static void draw_list(Tree *t)
 static void draw_legend(Tree *t, UWORD y)
 {
     struct RastPort *rp = t->w->RPort;
-    const char *s = GS(t->restore ? MSG_TREE_LEGEND_RESTORE : MSG_TREE_LEGEND);
+    const char *s = GS(t->pick ? MSG_PICK_LEGEND : t->restore ? MSG_TREE_LEGEND_RESTORE : MSG_TREE_LEGEND);
     ULONG len = strlen(s);
     LONG max = t->w->Width - t->env->bor_r - t->bx - 4;
     while (len && TextLength(rp, (CONST_STRPTR)s, len) > max) len--;
@@ -720,7 +731,7 @@ static void click(Tree *t, WORD mx, WORD my, ULONG sec, ULONG mic)
         t->lrow = -1;
         return;
     }
-    if (mx >= cx && mx < cx + t->rowh + 4) {              /* box */
+    if (!t->pick && mx >= cx && mx < cx + t->rowh + 4) { /* box */
         t->cur = i;
         toggle(t, n);
         refresh(t, FALSE);
@@ -729,7 +740,7 @@ static void click(Tree *t, WORD mx, WORD my, ULONG sec, ULONG mic)
     }
     if (t->lrow == i && DoubleClick(t->lsec, t->lmic, sec, mic)) {
         if (node_isdir(n)) { open_node(t, n, !(n->flags & TN_OPEN)); refresh(t, TRUE); }
-        else { toggle(t, n); refresh(t, FALSE); }
+        else if (!t->pick) { toggle(t, n); refresh(t, FALSE); }
         t->lrow = -1;
         return;
     }
@@ -767,8 +778,135 @@ static void vkey(Tree *t, UWORD c)
 {
     TNode *n = t->cur >= 0 && t->cur < t->nrows ? t->rows[t->cur] : NULL;
     if (!n) return;
-    if (c == ' ') { toggle(t, n); refresh(t, FALSE); }
+    if (c == ' ' && !t->pick) { toggle(t, n); refresh(t, FALSE); }
     else if (c == 13) { open_node(t, n, !(n->flags & TN_OPEN)); refresh(t, TRUE); }
+}
+
+/* ------------------------------------------------------------------ */
+/* picking a directory                                                 */
+/* ------------------------------------------------------------------ */
+static const char *gad_text(struct Gadget *g) { return (const char *)((struct StringInfo *)g->SpecialInfo)->Buffer; }
+
+static void set_path_field(Tree *t, const char *p)
+{
+    struct TagItem tg[2];
+    tg[0].ti_Tag = GTST_String; tg[0].ti_Data = (IPTR)p;
+    tg[1].ti_Tag = TAG_DONE;    tg[1].ti_Data = 0;
+    GT_SetGadgetAttrsA(t->g_path, t->w, NULL, tg);
+}
+
+/* the path field follows the row under the cursor */
+static void pick_sync(Tree *t)
+{
+    if (t->cur == t->synced || t->cur < 0 || t->cur >= t->nrows) return;
+    t->synced = t->cur;
+    node_path(t->rows[t->cur], t->path2, sizeof(t->path2));
+    set_path_field(t, t->path2);
+}
+
+/* a small window asking for a name; FALSE on Cancel */
+static BOOL ask_name(Tree *t, const char *title, char *out, ULONG size)
+{
+    const TreeEnv *e = t->env;
+    struct Gadget *gl = NULL, *prev, *g_name;
+    struct NewGadget ng;
+    struct Window *w;
+    UWORD pad = 4, ww = 360, iw = ww - e->bor_l - e->bor_r, bh = e->fh + 4, lbl, y, wh;
+    BOOL done = FALSE, ok = FALSE;
+    lbl = (UWORD)(TextLength(t->w->RPort, (CONST_STRPTR)GS(MSG_PICK_NAME), strlen(GS(MSG_PICK_NAME))) + 8);
+    if (!CreateContext(&gl)) return FALSE;
+    memset(&ng, 0, sizeof(ng));
+    ng.ng_VisualInfo = e->vi;
+    ng.ng_TextAttr = e->scr->Font;
+    y = e->bor_t + pad;
+    ng.ng_LeftEdge = e->bor_l + pad + lbl; ng.ng_TopEdge = y; ng.ng_Width = iw - 2 * pad - lbl; ng.ng_Height = e->fh + 6;
+    {
+        struct TagItem tg[3];
+        tg[0].ti_Tag = GTST_String;   tg[0].ti_Data = (IPTR)"";
+        tg[1].ti_Tag = GTST_MaxChars; tg[1].ti_Data = 100;
+        tg[2].ti_Tag = TAG_DONE;      tg[2].ti_Data = 0;
+        ng.ng_GadgetText = (UBYTE *)GS(MSG_PICK_NAME); ng.ng_GadgetID = NID_NAME; ng.ng_Flags = PLACETEXT_LEFT;
+        prev = g_name = CreateGadgetA(STRING_KIND, gl, &ng, tg);
+    }
+    y += e->fh + 6 + pad;
+    ng.ng_TopEdge = y; ng.ng_Height = bh; ng.ng_Width = 12 * e->cw;
+    ng.ng_LeftEdge = e->bor_l + pad;
+    prev = mkgad(prev, &ng, BUTTON_KIND, GS(MSG_OK), NID_OK, 0, 0, 0, 0, 0, 0);
+    ng.ng_LeftEdge = ww - e->bor_r - pad - 12 * e->cw;
+    prev = mkgad(prev, &ng, BUTTON_KIND, GS(MSG_BTN_CANCEL), NID_CANCEL, 0, 0, 0, 0, 0, 0);
+    wh = (UWORD)(y + bh + pad + e->bor_b);
+    if (!prev) { FreeGadgets(gl); return FALSE; }
+    {
+        struct TagItem wt[10];
+        LONG k = 0;
+        wt[k].ti_Tag = WA_Left;      wt[k++].ti_Data = (ULONG)((e->scr->Width - ww) / 2);
+        wt[k].ti_Tag = WA_Top;       wt[k++].ti_Data = (ULONG)((e->scr->Height - wh) / 2);
+        wt[k].ti_Tag = WA_Width;     wt[k++].ti_Data = ww;
+        wt[k].ti_Tag = WA_Height;    wt[k++].ti_Data = wh;
+        wt[k].ti_Tag = WA_Title;     wt[k++].ti_Data = (IPTR)title;
+        wt[k].ti_Tag = WA_Gadgets;   wt[k++].ti_Data = (IPTR)gl;
+        wt[k].ti_Tag = WA_PubScreen; wt[k++].ti_Data = (IPTR)e->scr;
+        wt[k].ti_Tag = WA_IDCMP;     wt[k++].ti_Data = IDCMP_CLOSEWINDOW | IDCMP_GADGETUP | IDCMP_REFRESHWINDOW;
+        wt[k].ti_Tag = WA_Flags;     wt[k++].ti_Data = WFLG_DRAGBAR | WFLG_DEPTHGADGET | WFLG_CLOSEGADGET |
+                                                       WFLG_ACTIVATE | WFLG_SMART_REFRESH;
+        wt[k].ti_Tag = TAG_DONE;     wt[k].ti_Data = 0;
+        w = OpenWindowTagList(NULL, wt);
+    }
+    if (!w) { FreeGadgets(gl); return FALSE; }
+    GT_RefreshWindow(w, NULL);
+    ActivateGadget(g_name, w, NULL);
+    while (!done) {
+        struct IntuiMessage *m;
+        WaitPort(w->UserPort);
+        while (!done && (m = GT_GetIMsg(w->UserPort)) != NULL) {
+            ULONG cls = m->Class;
+            struct Gadget *gad = (struct Gadget *)m->IAddress;
+            GT_ReplyIMsg(m);
+            if (cls == IDCMP_CLOSEWINDOW) done = TRUE;
+            else if (cls == IDCMP_REFRESHWINDOW) { GT_BeginRefresh(w); GT_EndRefresh(w, TRUE); }
+            else if (cls == IDCMP_GADGETUP) {
+                if (gad->GadgetID == NID_CANCEL) done = TRUE;
+                else {                                    /* OK, or Return in the field */
+                    ab_strlcpy(out, gad_text(g_name), size);
+                    ab_trim(out);
+                    if (out[0]) ok = done = TRUE;
+                }
+            }
+        }
+    }
+    CloseWindow(w);
+    FreeGadgets(gl);
+    return ok;
+}
+
+static void new_drawer(Tree *t)
+{
+    TNode *n = t->cur >= 0 && t->cur < t->nrows ? t->rows[t->cur] : NULL, *c;
+    char name[104], title[AB_PATHLEN + 40];
+    LONG r;
+    if (!n || (n->flags & TN_MISSING)) { tell(t, GS(MSG_PICK_NODIR)); return; }
+    node_path(n, t->path, sizeof(t->path));
+    snprintf(title, sizeof(title), GS(MSG_PICK_NEWTITLE), t->path);
+    if (!ask_name(t, title, name, sizeof(name))) return;
+    if (ab_strchr(name, '/') || ab_strchr(name, ':')) { tell(t, GS(MSG_PICK_BADNAME)); return; }
+    ab_join(t->path2, sizeof(t->path2), t->path, name);
+    if (!plat_mkdir(t->path2)) {
+        char msg[AB_PATHLEN + 60];
+        snprintf(msg, sizeof(msg), GS(MSG_PICK_MKFAIL), t->path2);
+        tell(t, msg);
+        return;
+    }
+    /* read the directory again, open it, put the cursor on the new one */
+    node_free_list(n->child);
+    n->child = NULL;
+    n->flags &= (UBYTE)~TN_LOADED;
+    open_node(t, n, TRUE);
+    rebuild(t);
+    for (c = n->child; c; c = c->next)
+        if (!ab_stricmp(c->name, name)) { r = row_of(t, c); if (r >= 0) t->cur = r; }
+    show_cur(t);
+    t->synced = -1;
+    refresh(t, FALSE);
 }
 
 static BOOL run(Tree *t)
@@ -783,8 +921,10 @@ static BOOL run(Tree *t)
     static const UWORD jid[] = { TID_COLLAPSE, TID_NONE, TID_CANCEL, TID_DONE };
     static const LONG rb[] = { MSG_TREE_COLLAPSE, MSG_BTN_ALL, MSG_BTN_NONE, MSG_BTN_CANCEL, MSG_BTN_DONE };
     static const UWORD rid[] = { TID_COLLAPSE, TID_ALL, TID_NONE, TID_CANCEL, TID_DONE };
-    const LONG *bl = t->restore ? rb : jb;
-    const UWORD *bid = t->restore ? rid : jid;
+    static const LONG pb[] = { MSG_PICK_NEW, MSG_BTN_CANCEL, MSG_OK };
+    static const UWORD pid[] = { TID_NEW, TID_CANCEL, TID_DONE };
+    const LONG *bl = t->pick ? pb : t->restore ? rb : jb;
+    const UWORD *bid = t->pick ? pid : t->restore ? rid : jid;
 
     dri = GetScreenDrawInfo(e->scr);
     if (!dri) return FALSE;
@@ -824,11 +964,14 @@ static BOOL run(Tree *t)
     }
     y = t->by + t->bh + pad;
     ng.ng_LeftEdge = t->bx; ng.ng_TopEdge = y; ng.ng_Width = iw - 2 * pad; ng.ng_Height = e->fh + 4;
-    prev = t->g_info = mkgad(prev, &ng, TEXT_KIND, NULL, TID_INFO, GTTX_Border, TRUE, 0, 0, 0, 0);
+    if (t->pick)
+        prev = t->g_path = mkgad(prev, &ng, STRING_KIND, NULL, TID_PATH, GTST_String, (IPTR)t->path, GTST_MaxChars, 255, 0, 0);
+    else
+        prev = t->g_info = mkgad(prev, &ng, TEXT_KIND, NULL, TID_INFO, GTTX_Border, TRUE, 0, 0, 0, 0);
     y += e->fh + 4 + pad;
     legend_y = y;
     y += e->fh + pad;
-    nb = t->restore ? 5 : 4;
+    nb = t->pick ? 3 : t->restore ? 5 : 4;
     bw = (UWORD)((iw - pad * (nb + 1)) / nb);
     ng.ng_TopEdge = y; ng.ng_Height = bh; ng.ng_Width = bw;
     for (i = 0; i < nb; i++) {
@@ -844,7 +987,7 @@ static BOOL run(Tree *t)
         wt[k].ti_Tag = WA_Top;       wt[k++].ti_Data = (ULONG)(e->scr->Height > wh ? (e->scr->Height - wh) / 2 : 0);
         wt[k].ti_Tag = WA_Width;     wt[k++].ti_Data = ww;
         wt[k].ti_Tag = WA_Height;    wt[k++].ti_Data = wh;
-        wt[k].ti_Tag = WA_Title;     wt[k++].ti_Data = (IPTR)GS(t->restore ? MSG_TITLE_MARK : MSG_TITLE_SELECT);
+        wt[k].ti_Tag = WA_Title;     wt[k++].ti_Data = (IPTR)(t->pick ? t->title : GS(t->restore ? MSG_TITLE_MARK : MSG_TITLE_SELECT));
         wt[k].ti_Tag = WA_Gadgets;   wt[k++].ti_Data = (IPTR)t->gl;
         wt[k].ti_Tag = WA_PubScreen; wt[k++].ti_Data = (IPTR)e->scr;
         wt[k].ti_Tag = WA_IDCMP;     wt[k++].ti_Data = IDCMP_CLOSEWINDOW | IDCMP_GADGETUP | IDCMP_GADGETDOWN |
@@ -909,10 +1052,19 @@ static BOOL run(Tree *t)
                     refresh(t, FALSE);
                     break;
                 case TID_CANCEL: done = TRUE; break;
-                case TID_DONE: ok = done = TRUE; break;
+                case TID_NEW: new_drawer(t); break;
+                case TID_DONE:
+                    if (t->pick) {
+                        ab_strlcpy(t->path, gad_text(t->g_path), sizeof(t->path));
+                        ab_trim(t->path);
+                        if (!t->path[0]) break;
+                    }
+                    ok = done = TRUE;
+                    break;
                 }
                 break;
             }
+            if (t->pick && !done) pick_sync(t);
         }
     }
     CloseWindow(t->w);
@@ -977,6 +1129,51 @@ BOOL seltree_restore(const TreeEnv *e, const char *catpath, const CatHdr *h, Job
     if (!ok) { job_free(rules); *rules = *saved; saved->rules = NULL; saved->nrules = 0; *def_include = def; }
 out:
     if (saved) { job_free(saved); mem_free(saved); }
+    if (t) mem_free(t);
+    return ok;
+}
+
+BOOL seltree_pick(const TreeEnv *e, const char *title, const char *initial, char *out, ULONG size)
+{
+    Tree *t = (Tree *)mem_alloc(sizeof(Tree));
+    char (*names)[64] = mem_alloc(64 * 64);
+    char (*devs)[32] = mem_alloc(32 * 64);
+    LONG n = 0, i, k;
+    BOOL ok = FALSE;
+    if (!t || !names || !devs) goto out;
+    memset(t, 0, sizeof(*t));
+    t->env = e;
+    t->pick = TRUE;
+    t->title = title;
+    n = plat_volumes(names, devs, 64);
+    for (i = 1; i < n; i++)
+        for (k = i; k > 0 && ab_stricmp(names[k - 1], names[k]) > 0; k--) {
+            char a[64], b[32];
+            memcpy(a, names[k], 64); memcpy(names[k], names[k - 1], 64); memcpy(names[k - 1], a, 64);
+            memcpy(b, devs[k], 32); memcpy(devs[k], devs[k - 1], 32); memcpy(devs[k - 1], b, 32);
+        }
+    for (i = 0; i < n; i++) add_root(t, names[i], devs[i][0] ? devs[i] : NULL, 0, 0);
+    /* open the tree to the current value; the field starts with it */
+    ab_strlcpy(t->path, initial ? initial : "", sizeof(t->path));
+    if (t->path[0]) {
+        char want[AB_PATHLEN];
+        ab_strlcpy(want, t->path, sizeof(want));
+        open_to(t, want);
+        rebuild(t);
+        for (i = 0; i < t->nrows; i++) {
+            node_path(t->rows[i], t->path2, sizeof(t->path2));
+            if (!ab_stricmp(t->path2, want)) t->cur = i;
+        }
+        ab_strlcpy(t->path, want, sizeof(t->path));
+        show_cur(t);
+    }
+    t->synced = t->cur;
+    ok = run(t);
+    if (ok) ab_strlcpy(out, t->path, size);
+    tree_free(t);
+out:
+    if (names) mem_free(names);
+    if (devs) mem_free(devs);
     if (t) mem_free(t);
     return ok;
 }

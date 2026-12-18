@@ -424,3 +424,24 @@ skipped: %s
 ;
 MSG_SKIP_INDIR
 skipped with its directory
+;
+MSG_PICK_LEGEND
+Click a directory or type a path.  +/-: open.
+;
+MSG_PICK_NEW
+New drawer...
+;
+MSG_PICK_NEWTITLE
+New drawer in %s
+;
+MSG_PICK_NAME
+Name
+;
+MSG_PICK_NODIR
+Click the directory to make the new drawer in first.
+;
+MSG_PICK_BADNAME
+A name cannot contain / or :.
+;
+MSG_PICK_MKFAIL
+Cannot create %s.

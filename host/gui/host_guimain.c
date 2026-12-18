@@ -14,9 +14,6 @@
 extern int    host_argc;
 extern char **host_argv;
 
-/* library bases the shared GUI source refers to; any non-NULL value does */
-struct Library *AslBase = (struct Library *)1;
-
 int main(int argc, char **argv)
 {
     int rc;

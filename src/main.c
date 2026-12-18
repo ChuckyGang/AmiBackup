@@ -42,7 +42,6 @@ struct DosLibrary    *DOSBase       = NULL;
 struct IntuitionBase *IntuitionBase = NULL;
 struct GfxBase       *GfxBase       = NULL;
 struct Library       *GadToolsBase  = NULL;
-struct Library       *AslBase       = NULL;
 struct Library       *IconBase      = NULL;
 
 /* Set by Bartman's _start on a Workbench launch (support/gcc8_c_support.c). */
@@ -144,7 +143,6 @@ static int amibackup_main(void)
     IntuitionBase = (struct IntuitionBase *)OpenLibrary("intuition.library", 37);
     GfxBase       = (struct GfxBase *)OpenLibrary("graphics.library", 37);
     GadToolsBase  = OpenLibrary("gadtools.library", 37);
-    AslBase       = OpenLibrary("asl.library", 37);      /* optional: the drawer requesters */
     if (!IntuitionBase || !GfxBase || !GadToolsBase) { result = 20; goto cleanup; }
 
     result = gui_run();
@@ -153,7 +151,6 @@ cleanup:
     xpk_close();
     LocaleClose();
     if (IconBase)      CloseLibrary(IconBase);
-    if (AslBase)       CloseLibrary(AslBase);
     if (GadToolsBase)  CloseLibrary(GadToolsBase);
     if (GfxBase)       CloseLibrary((struct Library *)GfxBase);
     if (IntuitionBase) CloseLibrary((struct Library *)IntuitionBase);

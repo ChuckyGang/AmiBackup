@@ -27,14 +27,12 @@
 #include <graphics/rastport.h>
 #include <graphics/text.h>
 #include <libraries/gadtools.h>
-#include <libraries/asl.h>
 #include <dos/dos.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <proto/intuition.h>
 #include <proto/graphics.h>
 #include <proto/gadtools.h>
-#include <proto/asl.h>
 #include "gt_compat.h"
 
 #include "ab.h"
@@ -43,11 +41,7 @@
 #include "version.h"
 #include "locale_support.h"
 
-#ifndef ASLFR_DrawersOnly
-#define ASLFR_DrawersOnly (ASL_TB + 47)
-#endif
 
-extern struct Library *AslBase;
 
 #define MAX_LINES 2000
 #define MAXJOBS   64
@@ -449,38 +443,21 @@ static void update_sched_button(struct Gui *g)
 }
 
 /* ------------------------------------------------------------------ */
-/* ASL drawer requester                                                */
-/* ------------------------------------------------------------------ */
-static BOOL pick_drawer(struct Window *w, const char *title, const char *initial, char *out, ULONG size)
-{
-    struct FileRequester *fr;
-    struct TagItem t[5];
-    BOOL ok = FALSE;
-    if (!AslBase) return FALSE;
-    t[0].ti_Tag = ASLFR_TitleText;     t[0].ti_Data = (IPTR)title;
-    t[1].ti_Tag = ASLFR_InitialDrawer; t[1].ti_Data = (IPTR)(initial ? initial : "");
-    t[2].ti_Tag = ASLFR_DrawersOnly;   t[2].ti_Data = TRUE;
-    t[3].ti_Tag = TAG_DONE;            t[3].ti_Data = 0;
-    fr = (struct FileRequester *)AllocAslRequest(ASL_FileRequest, t);
-    if (!fr) return FALSE;
-    t[0].ti_Tag = ASLFR_Window; t[0].ti_Data = (IPTR)w;
-    t[1].ti_Tag = TAG_DONE;     t[1].ti_Data = 0;
-    if (AslRequest(fr, t) && fr->fr_Drawer && fr->fr_Drawer[0]) {
-        ab_strlcpy(out, (const char *)fr->fr_Drawer, size);
-        ok = TRUE;
-    }
-    FreeAslRequest(fr);
-    return ok;
-}
-
-/* ------------------------------------------------------------------ */
-/* the selection tree (seltree.c)                                      */
+/* the tree windows (seltree.c); also the directory picker, which     */
+/* replaces asl.library's requester (its list left old lines)         */
 /* ------------------------------------------------------------------ */
 static void tree_env(struct Gui *g, TreeEnv *e)
 {
     e->scr = g->scr; e->vi = g->vi;
     e->fh = g->fh; e->cw = g->cw; e->baseline = g->baseline;
     e->bor_l = g->bor_l; e->bor_t = g->bor_t; e->bor_r = g->bor_r; e->bor_b = g->bor_b;
+}
+
+static BOOL pick_drawer(struct Gui *g, const char *title, const char *initial, char *out, ULONG size)
+{
+    TreeEnv te;
+    tree_env(g, &te);
+    return seltree_pick(&te, title, initial, out, size);
 }
 
 /* ------------------------------------------------------------------ */
@@ -783,7 +760,7 @@ static BOOL edit_job(struct Gui *g, const char *name)
             switch (gad->GadgetID) {
             case EID_DESTPICK: {
                 char p[256];
-                if (pick_drawer(w, GS(MSG_ASL_DEST), gad_string(e->dest), p, sizeof(p))) tag_set(e->dest, w, GTST_String, (IPTR)p);
+                if (pick_drawer(g, GS(MSG_ASL_DEST), gad_string(e->dest), p, sizeof(p))) tag_set(e->dest, w, GTST_String, (IPTR)p);
                 break;
             }
             case EID_SELECT: {
@@ -961,7 +938,7 @@ static void restore_window(struct Gui *g, const char *jobname)
             }
             case RID_TOPICK: {
                 char p[256];
-                if (pick_drawer(w, GS(MSG_ASL_TARGET), gad_string(g_to), p, sizeof(p))) {
+                if (pick_drawer(g, GS(MSG_ASL_TARGET), gad_string(g_to), p, sizeof(p))) {
                     tag_set(g_to, w, GTST_String, (IPTR)p);
                     tag_set(g_target, w, GTCY_Active, 1);
                 }

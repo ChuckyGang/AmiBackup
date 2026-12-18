@@ -22,4 +22,8 @@ BOOL seltree_job(const TreeEnv *e, Job *j);
  * selection restore_run takes (RestoreOpts.sel / sel_default). */
 BOOL seltree_restore(const TreeEnv *e, const char *catpath, const CatHdr *h, Job *rules, BOOL *def_include);
 
+/* Pick one directory (the tree without boxes, directories only, with a
+ * path field and "New drawer").  TRUE: out holds the path. */
+BOOL seltree_pick(const TreeEnv *e, const char *title, const char *initial, char *out, ULONG size);
+
 #endif
