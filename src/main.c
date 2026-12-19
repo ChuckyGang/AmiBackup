@@ -102,17 +102,14 @@ static void find_path(void)
 static char wb_popkey[64] = SCHED_POPKEY;
 static BOOL wb_popup = FALSE;
 
-static BOOL wb_scheduler(void)
+/* One icon's tooltypes; TRUE if it has SCHEDULER. */
+static BOOL wb_tooltypes(struct WBArg *arg)
 {
     struct DiskObject *dob;
     BOOL yes = FALSE;
-    BPTR old;
+    BPTR old = CurrentDir(arg->wa_Lock);
     STRPTR v;
-    if (!AmiBackup_WBStartup || AmiBackup_WBStartup->sm_NumArgs < 1) return FALSE;
-    IconBase = OpenLibrary("icon.library", 37);
-    if (!IconBase) return FALSE;
-    old = CurrentDir(AmiBackup_WBStartup->sm_ArgList[0].wa_Lock);
-    dob = GetDiskObject(AmiBackup_WBStartup->sm_ArgList[0].wa_Name);
+    dob = GetDiskObject(arg->wa_Name);
     if (dob) {
         if (FindToolType(dob->do_ToolTypes, (STRPTR)"SCHEDULER")) yes = TRUE;
         if ((v = FindToolType(dob->do_ToolTypes, (STRPTR)"CX_POPKEY")) != NULL) ab_strlcpy(wb_popkey, (const char *)v, sizeof(wb_popkey));
@@ -120,6 +117,21 @@ static BOOL wb_scheduler(void)
         FreeDiskObject(dob);
     }
     CurrentDir(old);
+    return yes;
+}
+
+/* Started from Workbench as the scheduler?  Either the program's own icon
+ * has the tooltype SCHEDULER, or a project icon (AmiBackup-Scheduler in
+ * WBStartup, Default Tool = AmiBackup) started it with that tooltype; the
+ * project's tooltypes win. */
+static BOOL wb_scheduler(void)
+{
+    BOOL yes;
+    if (!AmiBackup_WBStartup || AmiBackup_WBStartup->sm_NumArgs < 1) return FALSE;
+    IconBase = OpenLibrary("icon.library", 37);
+    if (!IconBase) return FALSE;
+    yes = wb_tooltypes(&AmiBackup_WBStartup->sm_ArgList[0]);
+    if (AmiBackup_WBStartup->sm_NumArgs > 1 && wb_tooltypes(&AmiBackup_WBStartup->sm_ArgList[1])) yes = TRUE;
     return yes;
 }
 

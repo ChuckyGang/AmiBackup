@@ -52,6 +52,7 @@ jobs:
           path: |
             out/AmiBackup
             out/AmiBackup.info
+            out/AmiBackup-Scheduler.info
           if-no-files-found: error
 
   build-linux:
@@ -112,6 +113,7 @@ jobs:
           python3 support/make_lha.py "$ARCHIVE" \
             "AmiBackup:out/AmiBackup" \
             "AmiBackup.info:out/AmiBackup.info" \
+            "WBStartup/AmiBackup-Scheduler.info:out/AmiBackup-Scheduler.info" \
             "README.md:README.md" \
             "FORMAT.md:docs/FORMAT.md" \
             "LICENSE:LICENSE" \

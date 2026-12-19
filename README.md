@@ -101,9 +101,13 @@ to the original places or to a directory of your choice. **Check first**
 reads everything without writing, to see whether the archive is sound
 and what would happen.
 
-**Scheduler** starts or stops the background scheduler. To start it at every boot, copy the AmiBackup
-icon to `WBStartup` and give it the tooltype `SCHEDULER`, or add this
-line to `S:User-Startup`:
+**Scheduler** starts or stops the background scheduler. To start it at
+every boot, copy `WBStartup/AmiBackup-Scheduler.info` from the archive to
+`SYS:WBStartup`. It is a project icon: its **Default Tool** (Information
+window) must say where AmiBackup is, `Work:Tools/AmiBackup` as shipped.
+Its tooltypes are `SCHEDULER`, `CX_POPKEY=ctrl alt b` and `(CX_POPUP=YES)`
+(remove the brackets to open the status window at every boot). Or add
+this line to `S:User-Startup` instead:
 
 ```
 Run >NIL: Work:Tools/AmiBackup SCHEDULER QUIET

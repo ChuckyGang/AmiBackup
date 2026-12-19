@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """
-Generate AmiBackup.info — Amiga WBTool icon.
+Generate AmiBackup.info — Amiga WBTool icon — or, with --project, a project
+icon that starts AmiBackup (its Default Tool) with tooltypes, e.g. the
+scheduler icon for WBStartup.
 
 Converts icon.png (in support/) to a 36x40, 2-bitplane Amiga .info file.
 
@@ -11,6 +13,7 @@ Colour mapping (Workbench 3.x default palette):
   3 = blue  (selection highlight — used for selected state background)
 
 Usage:  python3 support/make_icon.py [output_path]
+        python3 support/make_icon.py --project <default tool> <output_path> [tooltype...]
 Output: out/AmiBackup.info  (default), or the path passed as the first arg.
 """
 
@@ -105,7 +108,13 @@ def pack_gadget_struct(w, h) -> bytes:
 
 # --- Build .info file -------------------------------------------------
 
-def build_info(default_grid, select_grid) -> bytes:
+def amiga_str(s: str) -> bytes:
+    """A string in a .info file: its length with the NUL, then the bytes."""
+    b = s.encode('latin-1') + b'\0'
+    return struct.pack('>I', len(b)) + b
+
+
+def build_info(default_grid, select_grid, tool=None, tooltypes=()) -> bytes:
     default_data = grid_to_bitplanes(default_grid)
     select_data  = grid_to_bitplanes(select_grid)
 
@@ -114,10 +123,10 @@ def build_info(default_grid, select_grid) -> bytes:
     # DiskObject header (78 bytes)
     out += struct.pack('>HH', 0xE310, 1)    # Magic, Version
     out += pack_gadget_struct(W, H)          # Gadget (44 bytes)
-    out += bytes([3, 0])                     # do_Type=WBTOOL + 1 pad byte
+    out += bytes([4 if tool else 3, 0])      # do_Type=WBPROJECT or WBTOOL + 1 pad byte
     out += struct.pack('>IIIIII',
-        0,           # do_DefaultTool  (NULL)
-        0,           # do_ToolTypes    (NULL)
+        1 if tool else 0,       # do_DefaultTool (non-NULL: the string follows the images)
+        1 if tooltypes else 0,  # do_ToolTypes
         0x80000000,  # do_CurrentX     (NO_ICON_POSITION)
         0x80000000,  # do_CurrentY     (NO_ICON_POSITION)
         0,           # do_DrawerData   (NULL)
@@ -134,6 +143,12 @@ def build_info(default_grid, select_grid) -> bytes:
     out += pack_image_struct(W, H, DEPTH, has_data=True, has_next=False)
     out += select_data
 
+    if tool:
+        out += amiga_str(tool)
+    if tooltypes:
+        out += struct.pack('>I', (len(tooltypes) + 1) * 4)     # the pointer array's size, NULL included
+        for t in tooltypes:
+            out += amiga_str(t)
     return bytes(out)
 
 
@@ -145,14 +160,21 @@ if __name__ == '__main__':
         print(f"Source PNG not found: {src}", file=sys.stderr)
         sys.exit(1)
 
-    out_path = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_OUTPUT
+    args = sys.argv[1:]
+    tool, tooltypes = None, []
+    if args and args[0] == '--project':
+        if len(args) < 3:
+            print(__doc__, file=sys.stderr)
+            sys.exit(2)
+        tool, args, tooltypes = args[1], args[2:3], args[3:]
+    out_path = args[0] if args else DEFAULT_OUTPUT
     out_dir  = os.path.dirname(out_path)
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
 
     default_grid = load_grid(src, W, H)
     select_grid  = invert_grid(default_grid)
-    data         = build_info(default_grid, select_grid)
+    data         = build_info(default_grid, select_grid, tool, tooltypes)
 
     with open(out_path, 'wb') as f:
         f.write(data)

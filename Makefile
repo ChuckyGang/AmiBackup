@@ -97,7 +97,7 @@ linux:
 linux-gui:
 	$(MAKE) -C host gui
 
-all: $(program) $(program).info
+all: $(program) $(program).info out/AmiBackup-Scheduler.info
 
 # build.o embeds __DATE__/__TIME__ - force-rebuild every invocation.
 obj/build.o: FORCE
@@ -132,11 +132,16 @@ test:
 	$(MAKE) -C host
 	python3 test/enginetest.py
 
-icon: $(program).info
+icon: $(program).info out/AmiBackup-Scheduler.info
 
 $(program).info: support/icon.png support/make_icon.py
 	$(info Generating $@)
 	@python3 support/make_icon.py $@
+
+# The scheduler's project icon for WBStartup: Default Tool = where AmiBackup is.
+out/AmiBackup-Scheduler.info: support/icon.png support/make_icon.py
+	$(info Generating $@)
+	@python3 support/make_icon.py --project Work:Tools/AmiBackup $@ SCHEDULER "CX_POPKEY=ctrl alt b" "(CX_POPUP=YES)"
 
 ifeq ($(NEED_ELF2HUNK),1)
 
