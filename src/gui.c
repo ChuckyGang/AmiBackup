@@ -477,14 +477,14 @@ enum {
     EID_NAME = 200, EID_DEST, EID_DESTPICK, EID_SRCLIST, EID_SELECT,
     EID_PATTERN, EID_MAXKB, EID_XPK, EID_SPLIT, EID_CHECK,
     EID_SCHED, EID_TIME, EID_DAY0, EID_FULLEVERY = EID_DAY0 + 7, EID_FULLDAY, EID_KEEP, EID_CATCHUP,
-    EID_TYPE0, EID_SAVE = EID_TYPE0 + DT_COUNT, EID_CANCEL
+    EID_SAVE, EID_CANCEL
 };
 
 #define ED_LINES 48
 
 typedef struct {
-    struct Gadget *name, *dest, *srcl, *pattern, *maxkb, *xpk, *split, *check, *sched, *time,
-                  *day[7], *fullevery, *fullday, *keep, *catchup, *type[DT_COUNT];
+    struct Gadget *name, *dest, *srcl, *skip, *maxkb, *xpk, *split, *check, *sched, *time,
+                  *day[7], *fullevery, *fullday, *keep, *catchup;
     struct List    srcs;
     struct Node    srcnode[ED_LINES];
     char           srctext[ED_LINES][90];
@@ -525,11 +525,9 @@ static void ed_srcs(Ed *e, Job *j)
 /* the filter settings in the window, so the tree can grey what they skip */
 static void ed_filters(Ed *e, Job *j, struct Window *w)
 {
-    LONG i;
-    ab_strlcpy(j->pattern, gad_string(e->pattern), sizeof(j->pattern));
+    (void)w;
+    ab_strlcpy(j->skip, gad_string(e->skip), sizeof(j->skip));
     j->maxkb = strtoul(gad_string(e->maxkb), NULL, 10);
-    j->types = 0;
-    for (i = 0; i < DT_COUNT; i++) if (gad_checked(e->type[i], w)) j->types |= 1UL << i;
 }
 
 static BOOL ed_src_changed(Ed *e, Job *j)
@@ -559,7 +557,7 @@ static BOOL ed_read(Ed *e, Job *j, struct Window *w, char *err, ULONG errsize)
     ab_trim(j->name);
     ab_strlcpy(j->dest, gad_string(e->dest), sizeof(j->dest));
     ab_trim(j->dest);
-    ab_strlcpy(j->pattern, gad_string(e->pattern), sizeof(j->pattern));
+    ab_strlcpy(j->skip, gad_string(e->skip), sizeof(j->skip));
     j->maxkb = strtoul(gad_string(e->maxkb), NULL, 10);
     x = gad_cycle(e->xpk, w);
     ab_strlcpy(j->xpk, x > 0 && x <= e->nxpk ? e->xpknames[x - 1] : "", sizeof(j->xpk));
@@ -583,8 +581,6 @@ static BOOL ed_read(Ed *e, Job *j, struct Window *w, char *err, ULONG errsize)
     j->fullday = (WORD)(x == 0 ? -1 : (x % 7));          /* labels: Any, Mon..Sun */
     j->keepfull = (UWORD)strtoul(gad_string(e->keep), NULL, 10);
     j->catchup = gad_checked(e->catchup, w);
-    j->types = 0;
-    for (i = 0; i < DT_COUNT; i++) if (gad_checked(e->type[i], w)) j->types |= 1UL << i;
     if (!job_valid_name(j->name)) { ab_strlcpy(err, GS(MSG_ERR_NAME), errsize); return FALSE; }
     if (!j->dest[0]) { ab_strlcpy(err, GS(MSG_ERR_DEST), errsize); return FALSE; }
     if (!j->nsrc) { ab_strlcpy(err, GS(MSG_ERR_NOSRC), errsize); return FALSE; }
@@ -603,7 +599,7 @@ static BOOL edit_job(struct Gui *g, const char *name)
     static char *fulldayl[9];
     char oldname[32], num[4][16], timestr[8];
     UWORD pad = 4, rh = g->fh + 6, ww = 640, iw, colw, colr, lx, rx, y, yl, yr, lbl, rlbl, bh = g->fh + 4;
-    static const LONG llabels[] = { MSG_ED_NAME, MSG_ED_DEST, MSG_ED_PATTERN, MSG_ED_MAXKB, MSG_ED_XPK, MSG_ED_SPLIT };
+    static const LONG llabels[] = { MSG_ED_NAME, MSG_ED_DEST, MSG_ED_MAXKB, MSG_ED_XPK, MSG_ED_SPLIT };
     static const LONG rlabels[] = { MSG_ED_TIME, MSG_ED_FULLEVERY, MSG_ED_FULLDAY, MSG_ED_KEEP };
     BOOL saved = FALSE, done = FALSE;
     LONG i;
@@ -639,7 +635,7 @@ static BOOL edit_job(struct Gui *g, const char *name)
     colr = (UWORD)(iw - pad * 3 - colw);
     lx = g->bor_l + pad;
     rx = lx + colw + pad;
-    lbl = labelw(g, llabels, 6);
+    lbl = labelw(g, llabels, 5);
     rlbl = labelw(g, rlabels, 4);
     if (!CreateContext(&gl)) goto out;
     prev = gl;
@@ -664,11 +660,8 @@ static BOOL edit_job(struct Gui *g, const char *name)
     ng.ng_TopEdge = y; ng.ng_Height = bh; ng.ng_Width = colw; ng.ng_LeftEdge = lx;
     prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_CHOOSE), EID_SELECT, PLACETEXT_IN, 0, 0, 0, 0);
     y += bh + pad;
-    ng.ng_Height = rh; ng.ng_LeftEdge = lx + lbl; ng.ng_Width = colw - lbl; ng.ng_TopEdge = y;
-    prev = e->pattern = mk(prev, &ng, STRING_KIND, GS(MSG_ED_PATTERN), EID_PATTERN, PLACETEXT_LEFT, GTST_String, (IPTR)j->pattern, GTST_MaxChars, 255);
-    y += rh + pad;
     snprintf(num[0], sizeof(num[0]), "%lu", j->maxkb);
-    ng.ng_TopEdge = y;
+    ng.ng_Height = rh; ng.ng_LeftEdge = lx + lbl; ng.ng_Width = colw - lbl; ng.ng_TopEdge = y;
     prev = e->maxkb = mk(prev, &ng, STRING_KIND, GS(MSG_ED_MAXKB), EID_MAXKB, PLACETEXT_LEFT, GTST_String, (IPTR)num[0], GTST_MaxChars, 10);
     y += rh + pad;
     {
@@ -720,26 +713,10 @@ static BOOL edit_job(struct Gui *g, const char *name)
     ng.ng_LeftEdge = rx; ng.ng_TopEdge = y; ng.ng_Width = 26; ng.ng_Height = g->fh + 3;
     prev = e->catchup = mk(prev, &ng, CHECKBOX_KIND, GS(MSG_ED_CATCHUP), EID_CATCHUP, PLACETEXT_RIGHT, GTCB_Checked, j->catchup, 0, 0);
     y += g->fh + 3 + pad + g->fh + 2;
-    {
-        UWORD cx[3], cwid[3];
-        static LONG tmsg[DT_COUNT];
-        tmsg[0] = MSG_DT_PICTURE; tmsg[1] = MSG_DT_SOUND; tmsg[2] = MSG_DT_MUSIC; tmsg[3] = MSG_DT_ANIMATION;
-        tmsg[4] = MSG_DT_MOVIE; tmsg[5] = MSG_DT_TEXT; tmsg[6] = MSG_DT_DOCUMENT; tmsg[7] = MSG_DT_INSTRUMENT;
-        tmsg[8] = MSG_DT_SYSTEM;
-        for (i = 0; i < 3; i++) cwid[i] = 0;
-        for (i = 0; i < DT_COUNT; i++) { UWORD w = (UWORD)(26 + 4 + textw(g, GS(tmsg[i]))); if (w > cwid[i % 3]) cwid[i % 3] = w; }
-        {
-            UWORD gap = cwid[0] + cwid[1] + cwid[2] < colr ? (UWORD)((colr - cwid[0] - cwid[1] - cwid[2]) / 3) : 0;
-            cx[0] = rx; cx[1] = cx[0] + cwid[0] + gap; cx[2] = cx[1] + cwid[1] + gap;
-        }
-        for (i = 0; i < DT_COUNT; i++) {
-            ng.ng_LeftEdge = cx[i % 3]; ng.ng_TopEdge = y + (i / 3) * (g->fh + 3 + pad);
-            ng.ng_Width = 26; ng.ng_Height = g->fh + 3;
-            prev = e->type[i] = mk(prev, &ng, CHECKBOX_KIND, GS(tmsg[i]), (UWORD)(EID_TYPE0 + i), PLACETEXT_RIGHT,
-                                   GTCB_Checked, (j->types >> i) & 1, 0, 0);
-        }
-        yr = y + 3 * (g->fh + 3 + pad);
-    }
+    /* the skip list, its label above it: ".lha, .jpg, #?.bak" */
+    ng.ng_LeftEdge = rx; ng.ng_TopEdge = y; ng.ng_Width = colr; ng.ng_Height = rh;
+    prev = e->skip = mk(prev, &ng, STRING_KIND, GS(MSG_ED_SKIP), EID_PATTERN, PLACETEXT_ABOVE, GTST_String, (IPTR)j->skip, GTST_MaxChars, 255);
+    yr = y + rh + pad;
     y = (yl > yr ? yl : yr) + pad;
     ng.ng_TopEdge = y; ng.ng_Height = bh; ng.ng_Width = 12 * g->cw;
     ng.ng_LeftEdge = lx;                               prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_SAVE), EID_SAVE, PLACETEXT_IN, 0, 0, 0, 0);
@@ -748,15 +725,6 @@ static BOOL edit_job(struct Gui *g, const char *name)
     if (!prev) goto out;
     w = open_win(g, name ? GS(MSG_TITLE_EDIT) : GS(MSG_TITLE_NEW), ww, (UWORD)(y + g->bor_b), gl);
     if (!w) goto out;
-    {
-        /* the "Exclude file types" heading above the checkboxes */
-        struct RastPort *rp = w->RPort;
-        const char *h = GS(MSG_ED_TYPES);
-        SetAPen(rp, 1); SetDrMd(rp, JAM1);
-        Move(rp, rx, yr - 3 * (g->fh + 3 + pad) - 2 - g->fh + g->baseline);
-        Text(rp, (CONST_STRPTR)h, strlen(h));
-    }
-
     while (!done) {
         struct IntuiMessage *m;
         WaitPort(w->UserPort);

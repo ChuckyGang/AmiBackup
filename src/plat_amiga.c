@@ -1,6 +1,6 @@
 /*
  * plat_amiga.c - plat.h on AmigaOS 3.1+ (dos.library v37+, optional
- * datatypes.library and xpkmaster.library).
+ * xpkmaster.library).
  */
 #include <exec/types.h>
 #include <exec/memory.h>
@@ -10,18 +10,15 @@
 #include <dos/dosextens.h>
 #include <dos/filehandler.h>
 #include <utility/tagitem.h>
-#include <datatypes/datatypes.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
-#include <proto/datatypes.h>
 
 #include "ab.h"
 
 extern struct ExecBase   *SysBase;
 extern struct DosLibrary *DOSBase;
-struct Library *DataTypesBase = NULL;
 static struct Library *XpkBase = NULL;
-static BOOL xpk_tried = FALSE, dt_tried = FALSE;
+static BOOL xpk_tried = FALSE;
 static LONG lasterr;
 
 /* ---- memory, console ---------------------------------------------- */
@@ -316,24 +313,6 @@ void plat_unlockfile(PFile *f, const char *path)
     if (!f) return;
     Close((BPTR)f);
     DeleteFile((STRPTR)path);
-}
-
-ULONG plat_dtgroup(const char *path)
-{
-    struct DataType *dtn;
-    BPTR lock;
-    ULONG g = 0;
-    if (!dt_tried) { dt_tried = TRUE; DataTypesBase = OpenLibrary("datatypes.library", 39); }
-    if (!DataTypesBase) return 0;
-    lock = Lock((STRPTR)path, SHARED_LOCK);
-    if (!lock) return 0;
-    dtn = ObtainDataTypeA(DTST_FILE, (APTR)lock, NULL);
-    if (dtn) {
-        if (dtn->dtn_Header) g = dtn->dtn_Header->dth_GroupID;
-        ReleaseDataType(dtn);
-    }
-    UnLock(lock);
-    return g;
 }
 
 const char *plat_jobdir(void) { return "ENVARC:AmiBackup"; }

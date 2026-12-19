@@ -49,9 +49,8 @@ and the Linux window. Click **Assets** on that page to see the files.
   place down to the files, each line with a check box: ticked, unticked,
   or partly ticked. Tick a volume, untick what you don't want inside it,
   tick a directory on another volume. Mouse or keys (cursor, Space,
-  Return). You can also skip by AmigaDOS pattern (`#?.(bak|tmp)`), by
-  DataTypes group (pictures, sounds, music, animations, movies, text,
-  documents, instruments, system files) and by size. What these filters
+  Return). You can also skip files by a list of name endings and
+  AmigaDOS patterns (`.lha, .jpg, #?.(bak|tmp)`) and by size. What these filters
   skip is shown grey in the tree with the reason; ticking a grey entry
   keeps it anyway.
 * **XPK compression.** Any installed XPK packer (NUKE, SQSH, …) is

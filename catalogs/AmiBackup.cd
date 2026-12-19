@@ -176,9 +176,6 @@ Pick...
 MSG_ED_SOURCES
 What to back up
 ;
-MSG_ED_PATTERN
-Skip names
-;
 MSG_ED_MAXKB
 Skip over KB
 ;
@@ -236,35 +233,8 @@ Keep full sets
 MSG_ED_CATCHUP
 Catch up missed runs
 ;
-MSG_ED_TYPES
-Skip file types (DataTypes):
-;
-MSG_DT_PICTURE
-Pictures
-;
-MSG_DT_SOUND
-Sounds
-;
-MSG_DT_MUSIC
-Music
-;
-MSG_DT_ANIMATION
-Anims
-;
-MSG_DT_MOVIE
-Movies
-;
-MSG_DT_TEXT
-Text
-;
-MSG_DT_DOCUMENT
-Documents
-;
-MSG_DT_INSTRUMENT
-Instruments
-;
-MSG_DT_SYSTEM
-System
+MSG_ED_SKIP
+Skip files (.lha, .jpg, #?.bak):
 ;
 MSG_BTN_SAVE
 Save
@@ -417,9 +387,6 @@ MSG_SKIP_PATTERN
 skipped: name
 ;
 MSG_SKIP_SIZE
-skipped: %s
-;
-MSG_SKIP_TYPE
 skipped: %s
 ;
 MSG_SKIP_INDIR

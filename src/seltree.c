@@ -17,8 +17,8 @@
  * The job behind it stays Source/Include/Exclude (docs/FORMAT.md 6):
  * ticking something no source covers makes it a source, unticking a
  * source drops it, inside a source the smallest set of rules that gives
- * the boxes shown is kept.  Entries the job's filters skip (name pattern,
- * size, DataTypes group) are drawn grey with the reason; ticking one
+ * the boxes shown is kept.  Entries the job's filters skip (skip list,
+ * size) are drawn grey with the reason; ticking one
  * gives it an Include rule of its own, which overrides the filters.
  *
  * seltree_pick() is the same tree with directories only and no boxes:
@@ -99,11 +99,6 @@ typedef struct {
     LONG           nnotes;
     char           path[AB_PATHLEN], path2[AB_PATHLEN];
 } Tree;
-
-static const LONG dtmsg[DT_COUNT] = {
-    MSG_DT_PICTURE, MSG_DT_SOUND, MSG_DT_MUSIC, MSG_DT_ANIMATION, MSG_DT_MOVIE,
-    MSG_DT_TEXT, MSG_DT_DOCUMENT, MSG_DT_INSTRUMENT, MSG_DT_SYSTEM
-};
 
 /* ------------------------------------------------------------------ */
 /* nodes                                                               */
@@ -547,7 +542,6 @@ static void draw_row(Tree *t, LONG vis)
     if (grey == R_INDIR) ab_strlcpy(right, GS(MSG_SKIP_INDIR), sizeof(right));
     else if (grey == SKIP_PATTERN) ab_strlcpy(right, GS(MSG_SKIP_PATTERN), sizeof(right));
     else if (grey == SKIP_SIZE) { char s[24]; ab_sizestr((ABQ)n->size, s, sizeof(s)); snprintf(right, sizeof(right), GS(MSG_SKIP_SIZE), s); }
-    else if (grey >= SKIP_TYPE && grey < SKIP_TYPE + DT_COUNT) snprintf(right, sizeof(right), GS(MSG_SKIP_TYPE), GS(dtmsg[grey - SKIP_TYPE]));
     else if (!n->parent && n->note) ab_strlcpy(right, n->note, sizeof(right));
     else if (!node_isdir(n) && n->type == REC_FILE) ab_sizestr((ABQ)n->size, right, sizeof(right));
     else if (n->type == REC_SOFTLINK || n->type == REC_HARDFILE || n->type == REC_HARDDIR) ab_strlcpy(right, GS(MSG_TREE_LINK), sizeof(right));

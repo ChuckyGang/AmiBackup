@@ -259,8 +259,10 @@ def t_selection():
     write(os.path.join(e.src, 'x.bak'), b'bak')
     write(os.path.join(e.src, 'pic.iff'), b'FORM....ILBM')
     write(os.path.join(e.src, 'huge.bin'), rnd_bytes(rng, 300000))
+    write(os.path.join(e.src, 'arc.LHA'), b'lha')
+    write(os.path.join(e.src, 'notlha'), b'no dot')
     e.job(Exclude=[e.src + '/deep', e.src + '/Devs/Monitors'], Include=[e.src + '/deep/l1/keep'],
-          ExcludePattern='#?.(bak|tmp)', ExcludeType='picture', MaxFileSize=250)
+          SkipFiles='#?.(bak|tmp), .iff ,.lha', MaxFileSize=250)
     e.run(e.name, 'FULL')
     h, files = list(catalogs(e).values())[0]
     paths = set(p for (s, p) in files)
@@ -268,12 +270,13 @@ def t_selection():
     assert not any(p.startswith('deep/l0') for p in paths)
     assert 'Devs' in paths and 'Devs/Monitors' not in paths
     assert 'x.bak' not in paths and 'pic.iff' not in paths and 'huge.bin' not in paths
+    assert 'arc.LHA' not in paths and 'notlha' in paths, paths   # an ending, any case; not a bare 'lha'
     assert 'big.bin' in paths                       # 200000 < 250 KB
     # an Include rule on exactly a filtered object keeps it (the window's grey entries)
     write(os.path.join(e.src, 'y.bak'), b'other bak')
     e.job(Exclude=[e.src + '/deep', e.src + '/Devs/Monitors'],
           Include=[e.src + '/deep/l1/keep', e.src + '/x.bak', e.src + '/huge.bin'],
-          ExcludePattern='#?.(bak|tmp)', ExcludeType='picture', MaxFileSize=250)
+          ExcludePattern='#?.(bak|tmp)', SkipFiles='.iff', MaxFileSize=250)       # an older job's key joins the list
     e.later(days=1)
     e.run(e.name, 'FULL')
     newest = max(catalogs(e).items())[1][1]

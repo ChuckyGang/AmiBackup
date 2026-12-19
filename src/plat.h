@@ -95,8 +95,6 @@ BOOL  plat_volinfo(const char *path, char *volname, LONG size,
 PFile *plat_lockfile(const char *path);
 void   plat_unlockfile(PFile *f, const char *path);
 
-/* DataTypes group of a file (GID_PICTURE, ...), 0 if not known. */
-ULONG plat_dtgroup(const char *path);
 
 /* Where the job files are ("ENVARC:AmiBackup" on the Amiga). */
 const char *plat_jobdir(void);

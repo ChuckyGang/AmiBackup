@@ -270,8 +270,7 @@ marked *(list)*.
 | `Source` *(list)* | `DH0:` | a directory or volume to back up |
 | `Include` *(list)* | `DH0:T/Keep` | always back up this path |
 | `Exclude` *(list)* | `DH0:T` | never back up this path |
-| `ExcludePattern` | `#?.(bak|tmp)` | AmigaDOS pattern on file and directory names |
-| `ExcludeType` | `sound,animation` | DataTypes groups: `picture`, `sound`, `music`, `animation`, `movie`, `text`, `document`, `instrument`, `system` |
+| `SkipFiles` | `.lha, .jpg, #?.(bak|tmp)` | names to skip, separated by commas: `.lha` is a name ending, anything else an AmigaDOS pattern on the whole file or directory name; case does not matter. Older jobs' `ExcludePattern` (one pattern) is read as one more entry; `ExcludeType` is no longer used and ignored |
 | `MaxFileSize` | `0` | in KB; bigger files are skipped, `0` = no limit |
 | `Compression` | `NUKE` | XPK method, empty = none |
 | `SplitSize` | `2047` | MB per archive volume, 1-2047 |
@@ -286,7 +285,7 @@ marked *(list)*.
 
 A path in `Include`/`Exclude` applies to everything below it. When rules
 overlap, the longest (most specific) path wins; what no rule covers is
-included. `ExcludePattern`, `ExcludeType` and `MaxFileSize` apply after
+included. `SkipFiles` and `MaxFileSize` apply after
 that, to everything, except to an object that has an `Include` rule on
 exactly its own path: that one is kept. A directory the filters skip is
 skipped with everything in it.

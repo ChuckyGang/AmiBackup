@@ -73,23 +73,12 @@ void rep_console(Report *r);   /* a Report that prints to the Shell */
  * ==================================================================== */
 BOOL pat_match(const char *pattern, const char *name);
 BOOL pat_is_wild(const char *s);
+/* A comma separated skip list (".lha, .jpg, #?.bak"): does it take name? */
+BOOL skip_match(const char *list, const char *name);
 
 /* ======================================================================
  * job.c
  * ==================================================================== */
-#define DT_PICTURE    (1UL << 0)
-#define DT_SOUND      (1UL << 1)
-#define DT_MUSIC      (1UL << 2)
-#define DT_ANIMATION  (1UL << 3)
-#define DT_MOVIE      (1UL << 4)
-#define DT_TEXT       (1UL << 5)
-#define DT_DOCUMENT   (1UL << 6)
-#define DT_INSTRUMENT (1UL << 7)
-#define DT_SYSTEM     (1UL << 8)
-#define DT_COUNT      9
-extern const char *const ab_dtnames[DT_COUNT];
-extern const ULONG ab_dtgids[DT_COUNT];
-
 typedef struct {
     char  *path;
     BOOL   include;
@@ -101,8 +90,7 @@ typedef struct {
     UWORD  nsrc;
     char   src[AB_MAXSRC][256];
     Rule  *rules;  UWORD nrules, maxrules;
-    char   pattern[256];          /* ExcludePattern                     */
-    ULONG  types;                 /* ExcludeType, DT_ bits              */
+    char   skip[256];             /* SkipFiles: ".lha, .jpg, #?.bak"    */
     ULONG  maxkb;                 /* MaxFileSize                        */
     char   xpk[6];                /* Compression, "" = none             */
     ULONG  splitmb;               /* SplitSize                          */
@@ -149,15 +137,14 @@ void  sel_init(Select *s, const Job *j, BOOL def_include);
  * when an Include rule lies inside it (so an excluded directory still
  * has to be entered). */
 LONG  sel_path(const Select *s, const char *full, BOOL *below);
-/* Pattern/size/type filters for one object; an Include rule on exactly
+/* Skip list and size filters for one object; an Include rule on exactly
  * this path overrides them. */
 BOOL  sel_filtered(const Select *s, const char *full, const PInfo *pi);
-/* Which filter would skip it, ignoring rules: SKIP_NONE, SKIP_PATTERN,
- * SKIP_SIZE, or SKIP_TYPE + the DT_ index. */
+/* Which filter would skip it, ignoring rules: SKIP_NONE, SKIP_PATTERN
+ * (the skip list) or SKIP_SIZE. */
 #define SKIP_NONE    0
 #define SKIP_PATTERN 1
 #define SKIP_SIZE    2
-#define SKIP_TYPE    3
 LONG  sel_filter_reason(const Select *s, const char *full, const PInfo *pi);
 /* Does a rule or source path cover this path (itself or below)? */
 BOOL  sel_covers(const char *rule, const char *path);

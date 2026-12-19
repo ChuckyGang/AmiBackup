@@ -137,6 +137,34 @@ BOOL pat_match(const char *pattern, const char *name)
     return m(pattern, pattern + strlen(pattern), name, name + strlen(name));
 }
 
+/* A job's skip list: entries separated by commas.  ".lha" is a name ending,
+ * anything else an AmigaDOS pattern on the whole name (#?.bak, Thumbs.db). */
+BOOL skip_match(const char *list, const char *name)
+{
+    ULONG nl = strlen(name);
+    while (*list) {
+        const char *s = list, *e;
+        ULONG l;
+        while (*list && *list != ',') list++;
+        e = list;
+        if (*list == ',') list++;
+        while (s < e && (*s == ' ' || *s == '\t')) s++;
+        while (e > s && (e[-1] == ' ' || e[-1] == '\t')) e--;
+        l = (ULONG)(e - s);
+        if (!l) continue;
+        if (*s == '.') {
+            char ending[256];
+            ab_strlcpy(ending, s, l + 1 < sizeof(ending) ? l + 1 : sizeof(ending));
+            if (!pat_is_wild(ending)) {
+                if (nl >= l && !ab_stricmp(name + nl - l, ending)) return TRUE;
+                continue;
+            }
+        }
+        if (m(s, e, name, name + nl)) return TRUE;
+    }
+    return FALSE;
+}
+
 BOOL pat_is_wild(const char *s)
 {
     for (; *s; s++)

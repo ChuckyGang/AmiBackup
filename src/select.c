@@ -3,7 +3,7 @@
  *
  * Path rules: an Include or Exclude path applies to itself and everything
  * below it; the longest matching rule wins; what no rule covers gets the
- * default.  After that the pattern, size and DataTypes filters apply,
+ * default.  After that the skip list and the size filter apply,
  * except to an object that has an Include rule of its own (the window's
  * way to keep one file the filters would skip).
  */
@@ -60,17 +60,10 @@ LONG sel_filter_reason(const Select *s, const char *full, const PInfo *pi)
 {
     const Job *j = s->job;
     if (!j) return SKIP_NONE;
-    if (j->pattern[0] && pat_match(j->pattern, pi->name)) return SKIP_PATTERN;
-    if (pi->type == REC_FILE || pi->type == REC_HARDFILE) {
+    (void)full;
+    if (j->skip[0] && skip_match(j->skip, pi->name)) return SKIP_PATTERN;
+    if (pi->type == REC_FILE || pi->type == REC_HARDFILE)
         if (j->maxkb && pi->size / 1024 >= j->maxkb && pi->size > j->maxkb * 1024) return SKIP_SIZE;
-        if (j->types) {
-            ULONG g = plat_dtgroup(full);
-            LONG i;
-            if (g)
-                for (i = 0; i < DT_COUNT; i++)
-                    if ((j->types & (1UL << i)) && g == ab_dtgids[i]) return SKIP_TYPE + i;
-        }
-    }
     return SKIP_NONE;
 }
 

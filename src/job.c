@@ -4,15 +4,6 @@
  */
 #include "ab.h"
 
-const char *const ab_dtnames[DT_COUNT] = {
-    "picture", "sound", "music", "animation", "movie", "text", "document", "instrument", "system"
-};
-#define MID(a,b,c,d) (((ULONG)(a) << 24) | ((ULONG)(b) << 16) | ((ULONG)(c) << 8) | (ULONG)(d))
-const ULONG ab_dtgids[DT_COUNT] = {
-    MID('p','i','c','t'), MID('s','o','u','n'), MID('m','u','s','i'), MID('a','n','i','m'),
-    MID('m','o','v','i'), MID('t','e','x','t'), MID('d','o','c','u'), MID('i','n','s','t'),
-    MID('s','y','s','t')
-};
 
 static const char *const daynames[7] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
 
@@ -125,13 +116,6 @@ static void add_day(void *ud, const char *item)
     if (d >= 0) ((Job *)ud)->days |= (UBYTE)(1 << d);
 }
 
-static void add_type(void *ud, const char *item)
-{
-    LONG i;
-    for (i = 0; i < DT_COUNT; i++)
-        if (!ab_stricmp(item, ab_dtnames[i])) ((Job *)ud)->types |= 1UL << i;
-}
-
 static BOOL parse_line(Job *j, char *line)
 {
     char *eq, *key, *val;
@@ -149,8 +133,11 @@ static BOOL parse_line(Job *j, char *line)
     }
     else if (!ab_stricmp(key, "Include")) { if (val[0]) return job_add_rule(j, val, TRUE); }
     else if (!ab_stricmp(key, "Exclude")) { if (val[0]) return job_add_rule(j, val, FALSE); }
-    else if (!ab_stricmp(key, "ExcludePattern")) ab_strlcpy(j->pattern, val, sizeof(j->pattern));
-    else if (!ab_stricmp(key, "ExcludeType")) { j->types = 0; parse_list(val, add_type, j); }
+    else if ((!ab_stricmp(key, "SkipFiles") || !ab_stricmp(key, "ExcludePattern")) && val[0]) {
+        /* ExcludePattern: older jobs' one pattern, which joins the list */
+        if (j->skip[0]) ab_strlcat(j->skip, ", ", sizeof(j->skip));
+        ab_strlcat(j->skip, val, sizeof(j->skip));
+    }
     else if (!ab_stricmp(key, "MaxFileSize")) j->maxkb = strtoul(val, NULL, 10);
     else if (!ab_stricmp(key, "Compression")) {
         ab_strlcpy(j->xpk, val, sizeof(j->xpk));
@@ -221,11 +208,7 @@ BOOL job_save(const Job *j, const char *path)
     putl(&b, "Destination", j->dest);
     for (i = 0; i < j->nsrc; i++) putl(&b, "Source", j->src[i]);
     for (i = 0; i < j->nrules; i++) putl(&b, j->rules[i].include ? "Include" : "Exclude", j->rules[i].path);
-    putl(&b, "ExcludePattern", j->pattern);
-    v[0] = 0;
-    for (i = 0; i < DT_COUNT; i++)
-        if (j->types & (1UL << i)) { if (v[0]) ab_strlcat(v, ",", sizeof(v)); ab_strlcat(v, ab_dtnames[i], sizeof(v)); }
-    putl(&b, "ExcludeType", v);
+    putl(&b, "SkipFiles", j->skip);
     snprintf(v, sizeof(v), "%lu", j->maxkb);                 putl(&b, "MaxFileSize", v);
     putl(&b, "Compression", j->xpk);
     snprintf(v, sizeof(v), "%lu", j->splitmb);               putl(&b, "SplitSize", v);

@@ -329,18 +329,6 @@ void plat_unlockfile(PFile *f, const char *path)
     free(f);
 }
 
-ULONG plat_dtgroup(const char *path)
-{
-    /* the host has no DataTypes: decide by extension, enough for tests */
-    const char *x = strrchr(path, '.');
-    if (!x) return 0;
-    if (!strcasecmp(x, ".iff") || !strcasecmp(x, ".ilbm") || !strcasecmp(x, ".png") || !strcasecmp(x, ".jpg")) return ab_dtgids[0];
-    if (!strcasecmp(x, ".8svx") || !strcasecmp(x, ".wav")) return ab_dtgids[1];
-    if (!strcasecmp(x, ".mod")) return ab_dtgids[2];
-    if (!strcasecmp(x, ".txt")) return ab_dtgids[5];
-    return 0;
-}
-
 const char *plat_jobdir(void)
 {
     static char d[AB_PATHLEN];
