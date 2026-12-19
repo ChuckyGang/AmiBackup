@@ -156,6 +156,9 @@ static BOOL parse_line(Job *j, char *line)
         if (h < 24 && m < 60) j->time = (UWORD)(h * 60 + m);
     }
     else if (!ab_stricmp(key, "CatchUp")) j->catchup = yes(val);
+    else if (!ab_stricmp(key, "ScriptBefore")) ab_strlcpy(j->before, val, sizeof(j->before));
+    else if (!ab_stricmp(key, "ScriptAfter")) ab_strlcpy(j->after, val, sizeof(j->after));
+    else if (!ab_stricmp(key, "ScriptAfterAlways")) j->afteralways = yes(val);
     if (j->splitmb < 1) j->splitmb = 1;
     if (j->splitmb > 2047) j->splitmb = 2047;
     return TRUE;
@@ -226,6 +229,9 @@ BOOL job_save(const Job *j, const char *path)
     snprintf(v, sizeof(v), "%02lu:%02lu", (ULONG)(j->time / 60), (ULONG)(j->time % 60));
     putl(&b, "Time", v);
     putl(&b, "CatchUp", j->catchup ? "Yes" : "No");
+    putl(&b, "ScriptBefore", j->before);
+    putl(&b, "ScriptAfter", j->after);
+    putl(&b, "ScriptAfterAlways", j->afteralways ? "Yes" : "No");
     return bf_close(&b);
 }
 

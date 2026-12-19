@@ -112,6 +112,14 @@ BOOL  plat_daemon_running(void);
 BOOL  plat_daemon_stop(void);      /* ask a running scheduler to stop */
 BOOL  plat_start_daemon(void);     /* start "AmiBackup SCHEDULER" in the background */
 
+/* ---- job scripts ------------------------------------------------------- */
+/* Run a command line (a Shell command, e.g. "Execute S:Mount-Backup"),
+ * its output into the file out; returns its return code, -1 if it could
+ * not be started. */
+LONG  plat_run_command(const char *cmd, const char *out);
+/* Where a script's output goes for a moment (T: on the Amiga). */
+const char *plat_script_out(void);
+
 /* ---- XPK ------------------------------------------------------------- */
 BOOL  xpk_available(void);
 /* Pack/unpack one buffer.  Return 0 and the output length, or an XPK

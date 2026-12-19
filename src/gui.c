@@ -477,14 +477,14 @@ enum {
     EID_NAME = 200, EID_DEST, EID_DESTPICK, EID_SRCLIST, EID_SELECT,
     EID_PATTERN, EID_MAXKB, EID_XPK, EID_SPLIT, EID_CHECK,
     EID_SCHED, EID_TIME, EID_DAY0, EID_FULLEVERY = EID_DAY0 + 7, EID_FULLDAY, EID_KEEP, EID_CATCHUP,
-    EID_SAVE, EID_CANCEL
+    EID_SAVE, EID_CANCEL, EID_BEFORE, EID_AFTER, EID_AFTERALWAYS
 };
 
 #define ED_LINES 48
 
 typedef struct {
     struct Gadget *name, *dest, *srcl, *skip, *maxkb, *xpk, *split, *check, *sched, *time,
-                  *day[7], *fullevery, *fullday, *keep, *catchup;
+                  *day[7], *fullevery, *fullday, *keep, *catchup, *before, *after, *afteralways;
     struct List    srcs;
     struct Node    srcnode[ED_LINES];
     char           srctext[ED_LINES][90];
@@ -581,6 +581,11 @@ static BOOL ed_read(Ed *e, Job *j, struct Window *w, char *err, ULONG errsize)
     j->fullday = (WORD)(x == 0 ? -1 : (x % 7));          /* labels: Any, Mon..Sun */
     j->keepfull = (UWORD)strtoul(gad_string(e->keep), NULL, 10);
     j->catchup = gad_checked(e->catchup, w);
+    ab_strlcpy(j->before, gad_string(e->before), sizeof(j->before));
+    ab_trim(j->before);
+    ab_strlcpy(j->after, gad_string(e->after), sizeof(j->after));
+    ab_trim(j->after);
+    j->afteralways = gad_checked(e->afteralways, w);
     if (!job_valid_name(j->name)) { ab_strlcpy(err, GS(MSG_ERR_NAME), errsize); return FALSE; }
     if (!j->dest[0]) { ab_strlcpy(err, GS(MSG_ERR_DEST), errsize); return FALSE; }
     if (!j->nsrc) { ab_strlcpy(err, GS(MSG_ERR_NOSRC), errsize); return FALSE; }
@@ -718,6 +723,21 @@ static BOOL edit_job(struct Gui *g, const char *name)
     prev = e->skip = mk(prev, &ng, STRING_KIND, GS(MSG_ED_SKIP), EID_PATTERN, PLACETEXT_ABOVE, GTST_String, (IPTR)j->skip, GTST_MaxChars, 255);
     yr = y + rh + pad;
     y = (yl > yr ? yl : yr) + pad;
+    {
+        /* the job's scripts, the whole width: %j job, %t type, %r result (docs/FORMAT.md 6) */
+        static const LONG slabels[] = { MSG_ED_BEFORE, MSG_ED_AFTER };
+        UWORD sl = labelw(g, slabels, 2);
+        ng.ng_LeftEdge = lx + sl; ng.ng_TopEdge = y; ng.ng_Width = iw - 2 * pad - sl; ng.ng_Height = rh;
+        prev = e->before = mk(prev, &ng, STRING_KIND, GS(MSG_ED_BEFORE), EID_BEFORE, PLACETEXT_LEFT, GTST_String, (IPTR)j->before, GTST_MaxChars, 255);
+        y += rh + pad;
+        ng.ng_TopEdge = y;
+        prev = e->after = mk(prev, &ng, STRING_KIND, GS(MSG_ED_AFTER), EID_AFTER, PLACETEXT_LEFT, GTST_String, (IPTR)j->after, GTST_MaxChars, 255);
+        y += rh + pad;
+        ng.ng_LeftEdge = lx + sl; ng.ng_TopEdge = y; ng.ng_Width = 26; ng.ng_Height = g->fh + 3;
+        prev = e->afteralways = mk(prev, &ng, CHECKBOX_KIND, GS(MSG_ED_AFTERALWAYS), EID_AFTERALWAYS, PLACETEXT_RIGHT,
+                                   GTCB_Checked, j->afteralways, 0, 0);
+        y += g->fh + 3 + pad * 2;
+    }
     ng.ng_TopEdge = y; ng.ng_Height = bh; ng.ng_Width = 12 * g->cw;
     ng.ng_LeftEdge = lx;                               prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_SAVE), EID_SAVE, PLACETEXT_IN, 0, 0, 0, 0);
     ng.ng_LeftEdge = lx + iw - 2 * pad - 12 * g->cw;  prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_CANCEL), EID_CANCEL, PLACETEXT_IN, 0, 0, 0, 0);
@@ -995,7 +1015,7 @@ static void run_backup(struct Gui *g, LONG mode)
     grep_init(&gr, g);
     busy(g, g->win, TRUE);
     plat_quiet(TRUE);
-    rc = backup_run(j, mode, &gr.r, &st);
+    rc = job_run(j, mode, &gr.r, &st);
     plat_quiet(FALSE);
     busy(g, g->win, FALSE);
     xpk_close();

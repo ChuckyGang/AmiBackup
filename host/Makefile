@@ -1,7 +1,7 @@
 # Host (Linux) AmiBackup: the CLI (plain gcc) and the window (needs libsdl2-dev).
 # The same engine as on the Amiga, on Linux directories; Amiga protection
 # bits and comments live in extended attributes (see plat_host.c).
-CORE = util report pattern job select bio catalog archive repo backup restore sched clib cli build
+CORE = util report pattern job select bio catalog archive repo backup restore sched schedui clib cli build
 CORESRC = $(addprefix ../src/,$(addsuffix .c,$(CORE)))
 SRCS = $(CORESRC) plat_host.c amiga_shim.c host_rdargs.c host_main.c
 CFLAGS = -O2 -g -Wall -Wno-pointer-sign -Wno-format -Wno-format-security -Wno-stringop-truncation \

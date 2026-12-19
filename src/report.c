@@ -31,8 +31,9 @@ void rep_progress(Report *r, const char *what, ULONG files, ABQ bytes)
 
 BOOL rep_aborted(Report *r)
 {
-    if (r && r->aborted) return r->aborted(r);
-    return plat_break();
+    BOOL a = (r && r->aborted) ? r->aborted(r) : plat_break();
+    if (a && r) r->stopped = TRUE;
+    return a;
 }
 
 static void con_msg(Report *r, LONG level, const char *text)

@@ -489,6 +489,37 @@ BOOL plat_start_daemon(void)
     return rc == 0;
 }
 
+/* ---- job scripts ----------------------------------------------------- */
+LONG plat_run_command(const char *cmd, const char *outpath)
+{
+    struct TagItem t[3];
+    BPTR in, out;
+    LONG rc;
+    in = Open((STRPTR)"NIL:", MODE_OLDFILE);
+    out = Open((STRPTR)outpath, MODE_NEWFILE);
+    if (!out) out = Open((STRPTR)"NIL:", MODE_NEWFILE);
+    if (!in || !out) { if (in) Close(in); if (out) Close(out); return -1; }
+    t[0].ti_Tag = SYS_Input;  t[0].ti_Data = (ULONG)in;
+    t[1].ti_Tag = SYS_Output; t[1].ti_Data = (ULONG)out;
+    t[2].ti_Tag = TAG_DONE;   t[2].ti_Data = 0;
+    rc = SystemTagList((STRPTR)cmd, t);       /* synchronous: the handles stay ours */
+    Close(in);
+    Close(out);
+    return rc;
+}
+
+const char *plat_script_out(void)
+{
+    static char p[40];
+    BPTR l;
+    if (!p[0]) {
+        l = Lock((STRPTR)"T:", SHARED_LOCK);          /* T: is not always assigned */
+        snprintf(p, sizeof(p), "%sAmiBackup.script.%lx", l ? "T:" : "RAM:", (ULONG)FindTask(NULL));
+        if (l) UnLock(l);
+    }
+    return p;
+}
+
 /* ---- the mounted volumes --------------------------------------------- */
 static void bstr_copy(BPTR b, char *out, ULONG size, const char *suffix)
 {

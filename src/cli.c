@@ -30,10 +30,10 @@
 
 #define TEMPLATE "JOB,FULL/S,INCREMENTAL=INCR/S,AUTO/S,LIST/S,CONTENTS/S,RESTORE/S,VERIFY/S,PRUNE/S," \
                  "BACKUP/K,DATE/K,TO/K,ORIGINAL/S,OVERWRITE/K,CHECK/S,FROM/K,JOBS/S,SCHEDULER/S,STOP/S," \
-                 "QUIET/S,VERBOSE/S,FILES/M"
+                 "QUIET/S,VERBOSE/S,CX_POPKEY/K,CX_POPUP/S,FILES/M"
 enum { A_JOB, A_FULL, A_INCR, A_AUTO, A_LIST, A_CONTENTS, A_RESTORE, A_VERIFY, A_PRUNE,
        A_BACKUP, A_DATE, A_TO, A_ORIGINAL, A_OVERWRITE, A_CHECK, A_FROM, A_JOBS, A_SCHEDULER, A_STOP,
-       A_QUIET, A_VERBOSE, A_FILES, A_COUNT };
+       A_QUIET, A_VERBOSE, A_POPKEY, A_POPUP, A_FILES, A_COUNT };
 
 static void outf(const char *fmt, ...)
 {
@@ -55,7 +55,8 @@ static void usage(void)
          "                 TO=<dir> | ORIGINAL  [OVERWRITE=NEVER|OLDER|ALWAYS] [CHECK]\n"
          "       AmiBackup <job> VERIFY [BACKUP=<stamp>|DATE=<date>]\n"
          "       AmiBackup <job> PRUNE\n"
-         "       AmiBackup JOBS | SCHEDULER | STOP\n"
+         "       AmiBackup JOBS | STOP\n"
+         "       AmiBackup SCHEDULER [CX_POPKEY=<hotkey>] [CX_POPUP]   (a commodity: see Exchange)\n"
          "Instead of <job>: FROM=<destination>/<job name> (works without the job settings).\n"
          "Dates: 2026-12-18 or \"2026-12-18 14:30\".  Without arguments AmiBackup opens its window.\n");
 }
@@ -157,7 +158,7 @@ LONG cli_run(void)
     }
     if (args[A_SCHEDULER]) {
         plat_quiet(TRUE);
-        rc = sched_daemon(&rep);
+        rc = sched_daemon(&rep, args[A_POPKEY] ? (const char *)args[A_POPKEY] : SCHED_POPKEY, args[A_POPUP] != 0);
         plat_quiet(FALSE);
         goto done;
     }
@@ -188,7 +189,7 @@ LONG cli_run(void)
 
     if (args[A_FULL] || args[A_INCR] || args[A_AUTO]) {
         if (args[A_FROM]) { outf("Backups need the job settings: give the job name, not FROM=.\n"); rc = RETURN_ERROR; goto done; }
-        rc = backup_run(job, args[A_FULL] ? BK_FULL : args[A_INCR] ? BK_INCR : BK_AUTO, &rep, NULL);
+        rc = job_run(job, args[A_FULL] ? BK_FULL : args[A_INCR] ? BK_INCR : BK_AUTO, &rep, NULL);
     } else if (args[A_LIST]) {
         rc = list_backups(jobdir, &rep);
     } else if (args[A_CONTENTS]) {

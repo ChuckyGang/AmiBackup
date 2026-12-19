@@ -608,3 +608,138 @@ out:
     mem_free(jobdir);
     return rc;
 }
+
+/* ---- the job's scripts ---------------------------------------------- */
+
+/* The command line with %j (the job's name, in quotes), %t (Full,
+ * Incremental or Auto) and %r (OK, WARN, ERROR, STOPPED; empty before the
+ * backup) filled in; %% is a percent sign. */
+static void script_line(const char *cmd, const Job *j, const char *type, const char *result, char *out, ULONG size)
+{
+    ULONG k = 0;
+    for (; *cmd && k + 1 < size; cmd++) {
+        const char *put = NULL;
+        char one[2];
+        if (*cmd == '%' && cmd[1]) {
+            char q[40];
+            cmd++;
+            switch (*cmd) {
+            case 'j': case 'J': snprintf(q, sizeof(q), "\"%s\"", j->name); put = q; break;
+            case 't': case 'T': put = type; break;
+            case 'r': case 'R': put = result; break;
+            case '%': put = "%"; break;
+            default: one[0] = '%'; one[1] = 0; put = one; cmd--; break;
+            }
+            for (; *put && k + 1 < size; put++) out[k++] = *put;
+            continue;
+        }
+        out[k++] = *cmd;
+    }
+    out[k] = 0;
+}
+
+#define SCRIPT_LINES 40     /* of a script's output, into the log */
+
+/* Run one script; its output and return code go to the report and the job log. */
+static LONG run_script(const Job *j, const char *what, const char *cmd, const char *type, const char *result, Report *rep)
+{
+    char *line = (char *)mem_alloc(AB_PATHLEN * 2);
+    const char *outp = plat_script_out();
+    LONG rc;
+    if (!line) { rep_msg(rep, RL_ERROR, "Out of memory"); return RETURN_FAIL; }
+    script_line(cmd, j, type, result, line, AB_PATHLEN * 2);
+    rep_msg(rep, RL_INFO, "Script %s the job: %s", what, line);
+    rc = plat_run_command(line, outp);
+    {
+        PFile *f = pf_open(outp, PF_READ);
+        if (f) {
+            char buf[512], text[160];
+            LONG n, k = 0, lines = 0, i;
+            BOOL more = FALSE;
+            while ((n = pf_read(f, buf, sizeof(buf))) > 0) {
+                for (i = 0; i < n; i++) {
+                    char c = buf[i];
+                    if (c == '\n' || k + 1 >= (LONG)sizeof(text)) {
+                        text[k] = 0;
+                        if (lines < SCRIPT_LINES) rep_msg(rep, RL_INFO, "  %s", text);
+                        else more = TRUE;
+                        lines++;
+                        k = 0;
+                        if (c == '\n') continue;
+                    }
+                    if (c != '\r') text[k++] = c;
+                }
+            }
+            if (k) { text[k] = 0; if (lines < SCRIPT_LINES) rep_msg(rep, RL_INFO, "  %s", text); else more = TRUE; }
+            if (more) rep_msg(rep, RL_INFO, "  (%ld more lines)", lines - SCRIPT_LINES + (k ? 1 : 0));
+            pf_close(f);
+        }
+        plat_delete(outp);
+    }
+    if (rc < 0) rep_msg(rep, RL_ERROR, "The script %s the job could not be started", what);
+    else if (rc >= RETURN_ERROR) rep_msg(rep, RL_ERROR, "The script %s the job failed (return code %ld)", what, rc);
+    else if (rc >= RETURN_WARN) rep_msg(rep, RL_WARN, "The script %s the job returned %ld", what, rc);
+    mem_free(line);
+    return rc < 0 ? RETURN_FAIL : rc;
+}
+
+/* The job log for the scripts, if the destination is there. */
+static PFile *script_log(const Job *j, Report *rep, PFile **old)
+{
+    char *p = (char *)mem_alloc(AB_PATHLEN * 2);
+    PFile *log = NULL;
+    *old = rep ? rep->log : NULL;
+    if (!p || !rep) { if (p) mem_free(p); return NULL; }
+    job_dir(j, p, AB_PATHLEN);
+    if (plat_exists(j->dest)) plat_mkdir(p);         /* the first backup's scripts get logged too */
+    if (plat_exists(p)) {
+        ab_join(p + AB_PATHLEN, AB_PATHLEN, p, "AmiBackup.log");
+        log = pf_open(p + AB_PATHLEN, PF_APPEND);
+        if (log) rep->log = log;
+    }
+    mem_free(p);
+    return log;
+}
+
+static void script_log_end(Report *rep, PFile *log, PFile *old)
+{
+    if (log) pf_close(log);
+    if (rep) rep->log = old;
+}
+
+LONG job_run(const Job *j, LONG mode, Report *rep, BackupStats *st)
+{
+    BackupStats dummy;
+    LONG rc = RETURN_OK;
+    PFile *log, *old;
+    const char *type = mode == BK_FULL ? "Full" : mode == BK_INCR ? "Incremental" : "Auto";
+    BOOL ran = FALSE, warned = FALSE;
+    if (!st) st = &dummy;
+    memset(st, 0, sizeof(*st));
+    if (rep) rep->stopped = FALSE;
+    if (j->before[0]) {
+        LONG src;
+        log = script_log(j, rep, &old);
+        src = run_script(j, "before", j->before, type, "", rep);
+        if (src >= RETURN_ERROR) rep_msg(rep, RL_ERROR, "The backup of %s was not made", j->name);
+        script_log_end(rep, log, old);
+        if (src >= RETURN_ERROR) rc = RETURN_ERROR;
+        else if (src >= RETURN_WARN) warned = TRUE;
+    }
+    if (rc == RETURN_OK && !(rep && rep->stopped)) {
+        rc = backup_run(j, mode, rep, st);
+        ran = TRUE;
+        if (warned && rc == RETURN_OK) rc = RETURN_WARN;
+    }
+    if (j->after[0] && ((ran && !(rep && rep->stopped) && rc <= RETURN_WARN) || j->afteralways)) {
+        const char *result = rep && rep->stopped ? "STOPPED" : rc == RETURN_OK ? "OK" : rc == RETURN_WARN ? "WARN" : "ERROR";
+        LONG arc;
+        if (ran && st->type) type = st->type == 'F' ? "Full" : "Incremental";
+        log = script_log(j, rep, &old);
+        arc = run_script(j, "after", j->after, type, result, rep);
+        script_log_end(rep, log, old);
+        if (arc >= RETURN_ERROR && rc < RETURN_ERROR) rc = RETURN_ERROR;
+        else if (arc >= RETURN_WARN && rc < RETURN_WARN) rc = RETURN_WARN;
+    }
+    return rc;
+}

@@ -282,6 +282,14 @@ marked *(list)*.
 | `Days` | `Mon,Tue,Wed,Thu,Fri,Sat,Sun` | days the scheduler runs the job |
 | `Time` | `03:00` | time of day |
 | `CatchUp` | `Yes` | if the machine was off at that time, run at the next chance |
+| `ScriptBefore` | `Execute S:Mount-Backup %j` | Shell command line run before the backup; a return code of 10 or more cancels it |
+| `ScriptAfter` | `Execute S:Backup-Done %j %r` | run after a backup that completed (OK or WARN) |
+| `ScriptAfterAlways` | `No` | `Yes`: run `ScriptAfter` also after a stopped or failed backup, or one the before script cancelled |
+
+In the scripts `%j` is the job's name in quotes, `%t` `Full`, `Incremental`
+(or `Auto` before an automatic backup has decided), `%r` the result: `OK`,
+`WARN`, `ERROR` or `STOPPED` (empty for the before script), `%%` a percent
+sign. Their output and return code go into the job log.
 
 A path in `Include`/`Exclude` applies to everything below it. When rules
 overlap, the longest (most specific) path wins; what no rule covers is

@@ -66,6 +66,16 @@ and the Linux window. Click **Assets** on that page to see the files.
   days. It decides by itself whether the run is full or incremental (a
   full one every N days, or on a set weekday). It catches up after the
   machine was off and skips a job whose destination drive isn't there.
+  It is a commodity: Exchange (or the hotkey Ctrl-Alt-B) shows a window
+  with the running job, its progress and the next one, with **Pause**,
+  **Stop job** and **Hide**; Exchange's Disable keeps new jobs from
+  starting, Kill stops it.
+* **Scripts before and after a job.** Any Shell command line, e.g.
+  `Execute S:Mount-Backup %j`. A before script that fails (return code 10
+  or more) cancels the backup. The after script runs when the backup
+  completed, or also after a stopped or failed one if you tick that.
+  `%j` is the job's name (in quotes), `%t` Full/Incremental, `%r` OK, WARN,
+  ERROR or STOPPED. Their output goes into the job log.
 * **An open format.** [docs/FORMAT.md](docs/FORMAT.md) describes every
   byte. The test suite includes a separate reader written only from that
   document.
@@ -99,6 +109,9 @@ line to `S:User-Startup`:
 Run >NIL: Work:Tools/AmiBackup SCHEDULER QUIET
 ```
 
+Its hotkey is `CX_POPKEY` (default `ctrl alt b`, as an argument or a
+tooltype); `CX_POPUP` (tooltype `CX_POPUP=YES`) opens its window at once.
+
 Job settings are kept in `ENVARC:AmiBackup/<name>.job`. Each job
 directory at the destination also holds a copy (`Job`), plus a plain-text
 log (`AmiBackup.log`) of every backup (scheduled ones included), restore,
@@ -115,7 +128,8 @@ AmiBackup <job> RESTORE [BACKUP=<stamp>|DATE=<date>] [<path>...]
                 TO=<dir> | ORIGINAL  [OVERWRITE=NEVER|OLDER|ALWAYS] [CHECK]
 AmiBackup <job> VERIFY [BACKUP=<stamp>|DATE=<date>]
 AmiBackup <job> PRUNE
-AmiBackup JOBS | SCHEDULER | STOP
+AmiBackup JOBS | STOP
+AmiBackup SCHEDULER [CX_POPKEY=<hotkey>] [CX_POPUP]
 ```
 
 `AUTO` does what the scheduler would: a full backup when one is due,

@@ -22,6 +22,7 @@
 #include <sys/stat.h>
 #include <sys/file.h>
 #include <sys/xattr.h>
+#include <sys/wait.h>
 #include <limits.h>
 #include "ab.h"
 
@@ -327,6 +328,27 @@ void plat_unlockfile(PFile *f, const char *path)
     unlink(path);
     close(f->fd);
     free(f);
+}
+
+LONG plat_run_command(const char *cmd, const char *outpath)
+{
+    char *full = malloc(strlen(cmd) + strlen(outpath) + 32);
+    int st;
+    if (!full) return -1;
+    sprintf(full, "( %s ) </dev/null >'%s' 2>&1", cmd, outpath);
+    fflush(stdout);
+    st = system(full);
+    free(full);
+    if (st == -1 || !WIFEXITED(st)) return -1;
+    if (WEXITSTATUS(st) == 127) return -1;          /* the shell found no such command */
+    return WEXITSTATUS(st);
+}
+
+const char *plat_script_out(void)
+{
+    static char p[64];
+    if (!p[0]) snprintf(p, sizeof(p), "/tmp/amibackup-script.%ld", (long)getpid());
+    return p;
 }
 
 const char *plat_jobdir(void)

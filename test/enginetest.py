@@ -508,6 +508,86 @@ def t_order_fuzz():
         restore_cmp(e, 'DATE=' + when, expect=snap, label='fuzz ' + when)
     catalogs(e)
 
+def t_scripts():
+    e = Env('scripts'); rng = random.Random(21)
+    fill_tree(e.src, rng, 5)
+    log = os.path.join(e.root, 'script.log')
+    def lines():
+        r = open(log).read().splitlines() if os.path.exists(log) else []
+        open(log, 'w').close()
+        return r
+    # both scripts, the placeholders, output into the job log
+    e.job(ScriptBefore='echo before %%j %%t >> %s; echo hello from before' % log,
+          ScriptAfter='echo after %%j %%t %%r 100%%%% >> %s' % log)
+    rc, out = e.run(e.name, 'FULL')
+    assert lines() == ['before Test Full', 'after Test Full OK 100%'], out
+    n = len(catalogs(e))
+    # AUTO: the after script is told what it became
+    e.later(days=1)
+    e.run(e.name, 'AUTO')
+    assert lines() == ['before Test Auto', 'after Test Incremental OK 100%']
+    jl = open(os.path.join(e.jobdir, 'AmiBackup.log')).read()
+    assert 'Script before the job' in jl and 'hello from before' in jl and 'Script after the job' in jl, jl
+    n += 1
+    # a failing before script: no backup, no after script ...
+    e.later(days=1)
+    e.job(ScriptBefore='exit 10', ScriptAfter='echo after %%r >> %s' % log)
+    rc, out = e.run(e.name, 'FULL', ok=(10,))
+    assert 'failed (return code 10)' in out and 'was not made' in out, out
+    assert lines() == [] and len(catalogs(e)) == n
+    # ... unless it is to run always
+    e.job(ScriptBefore='exit 10', ScriptAfter='echo after %%r >> %s' % log, ScriptAfterAlways='Yes')
+    e.run(e.name, 'FULL', ok=(10,))
+    assert lines() == ['after ERROR']
+    # a warning from the before script still makes the backup
+    e.job(ScriptBefore='exit 5', ScriptAfter='echo after %%r >> %s' % log)
+    rc, out = e.run(e.name, 'FULL', ok=(5,))
+    assert lines() == ['after WARN'] and len(catalogs(e)) == n + 1, out
+    n += 1
+    # stopped (Ctrl-C): the after script only with ScriptAfterAlways
+    e.later(days=1)
+    e.job(ScriptAfter='echo after %%r >> %s' % log)
+    e.run(e.name, 'FULL', env={'AMIBACKUP_BREAK_AFTER': '3'}, ok=None)
+    assert lines() == []
+    e.job(ScriptAfter='echo after %%t %%r >> %s' % log, ScriptAfterAlways='Yes')
+    e.run(e.name, 'FULL', env={'AMIBACKUP_BREAK_AFTER': '3'}, ok=None)
+    assert lines() == ['after Full STOPPED']
+    # a command that does not exist
+    e.job(ScriptBefore='no-such-command-here')
+    rc, out = e.run(e.name, 'FULL', ok=(10,))
+    assert 'could not be started' in out, out
+    # the settings survive the editor's save (job_save)
+    j = open(os.path.join(e.jobs, 'Test.job')).read()
+    assert 'ScriptBefore=no-such-command-here' in j
+
+def t_scheduler_window():
+    """the scheduler's window, through the host stand-in: Stop job, Pause/Resume, Kill"""
+    e = Env('schedwin'); rng = random.Random(22)
+    fill_tree(e.src, rng, 8)
+    ctl = os.path.join(e.root, 'ctl')
+    log = os.path.join(e.root, 'script.log')
+    sched = dict(Schedule='Yes', Time='03:00', CatchUp='Yes')
+    env = {'AMIBACKUP_SCHED_CTL': ctl}
+    # Stop job from the window: the before script presses it, the after script (always) kills the scheduler
+    e.job(ScriptBefore='echo cancel > %s' % ctl,
+          ScriptAfter='echo after %%r >> %s; echo quit > %s' % (log, ctl), ScriptAfterAlways='Yes', **sched)
+    rc, out = e.run('SCHEDULER', env=env)
+    assert open(log).read().split() == ['after', 'STOPPED'], out
+    st = open(ctl + '.status').read().split('\n')
+    assert 'job Test' in st and 'close -' in st, st
+    assert not catalogs(e) and 'stopped from the scheduler window' in out, out
+    # Pause, then Resume a second later: the backup waits and then completes
+    os.remove(log); os.remove(ctl + '.status')
+    e.later(days=1)
+    e.job(ScriptBefore='echo pause > %s; (sleep 1; echo resume > %s) &' % (ctl, ctl),
+          ScriptAfter='echo after %%r >> %s; echo quit > %s' % (log, ctl), **sched)
+    t0 = time.time()
+    rc, out = e.run('SCHEDULER', env=env)
+    assert open(log).read().split() == ['after', 'OK'], out
+    st = open(ctl + '.status').read().split('\n')
+    assert 'paused -' in st and 'resumed -' in st and time.time() - t0 >= 1, st
+    assert len(catalogs(e)) == 1
+
 TESTS = [v for k, v in sorted(globals().items()) if k.startswith('t_')]
 
 def main():

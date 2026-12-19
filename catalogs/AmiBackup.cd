@@ -427,3 +427,66 @@ This job has no log yet (or its destination is not mounted).
 ;
 MSG_LOG_OLDER
 (older entries are in the log file)
+;
+MSG_SUI_TITLE
+AmiBackup scheduler
+;
+MSG_SUI_DESCR
+Runs the scheduled backups
+;
+MSG_SUI_L_STATE
+Now
+;
+MSG_SUI_L_FILE
+File
+;
+MSG_SUI_L_DONE
+Done
+;
+MSG_SUI_L_NEXT
+Next
+;
+MSG_SUI_RUNNING
+Backing up %s
+;
+MSG_SUI_PAUSEDJOB
+Paused: %s
+;
+MSG_SUI_WAITING
+Waiting for the next job
+;
+MSG_SUI_PAUSED
+Paused - no job is started
+;
+MSG_SUI_DISABLED
+Disabled in Exchange - no job is started
+;
+MSG_SUI_DONE
+%lu files, %s
+;
+MSG_SUI_NONEXT
+No job is scheduled
+;
+MSG_SUI_PAUSE
+Pause
+;
+MSG_SUI_RESUME
+Resume
+;
+MSG_SUI_STOP
+Stop job
+;
+MSG_SUI_HIDE
+Hide
+;
+MSG_SUI_ASKSTOP
+Stop the backup of %s?\n\nThe backups made before it are kept.
+;
+MSG_ED_BEFORE
+Script before
+;
+MSG_ED_AFTER
+Script after
+;
+MSG_ED_AFTERALWAYS
+Run it also after a stopped or failed job

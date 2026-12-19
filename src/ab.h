@@ -62,6 +62,7 @@ struct Report {
     ULONG  warnings, errors;
     BOOL   quiet;               /* no RL_INFO on the console        */
     BOOL   verbose;             /* also RL_DEBUG                    */
+    BOOL   stopped;             /* rep_aborted() said yes (job_run resets it) */
 };
 void rep_msg(Report *r, LONG level, const char *fmt, ...);
 void rep_progress(Report *r, const char *what, ULONG files, ABQ bytes);
@@ -102,6 +103,9 @@ typedef struct {
     UBYTE  days;                  /* Days: bit 0 = Sunday               */
     UWORD  time;                  /* Time: minutes after midnight       */
     BOOL   catchup;               /* CatchUp                            */
+    char   before[256];           /* ScriptBefore: command line         */
+    char   after[256];            /* ScriptAfter                        */
+    BOOL   afteralways;           /* ScriptAfterAlways: also after a stopped or failed job */
 } Job;
 
 void  job_init(Job *j);                       /* defaults */
@@ -359,6 +363,11 @@ typedef struct {
     UBYTE type;
 } BackupStats;
 
+/* A backup with the job's scripts around it: ScriptBefore (a return code
+ * of 10 or more cancels the backup), backup_run(), then ScriptAfter if the
+ * backup completed, or always with ScriptAfterAlways.  Every caller (window,
+ * Shell, scheduler) uses this one. */
+LONG  job_run(const Job *j, LONG mode, Report *rep, BackupStats *st);
 /* Returns RETURN_OK / RETURN_WARN / RETURN_ERROR / RETURN_FAIL. */
 LONG  backup_run(const Job *j, LONG mode, Report *rep, BackupStats *st);
 /* Would BK_AUTO make a full backup now? */
@@ -399,7 +408,31 @@ BOOL  sched_last_moment(const Job *j, const ABDate *now, ABDate *moment);
 BOOL  sched_next_moment(const Job *j, const ABDate *now, ABDate *moment);
 /* Should the scheduler start the job now? */
 BOOL  sched_due(const Job *j, const ABDate *now, const ABDate *lastrun);
-/* The scheduler: runs until Ctrl-C.  */
-LONG  sched_daemon(Report *rep);
+/* The scheduler: runs until Ctrl-C, AmiBackup STOP or Exchange's Kill.
+ * popkey: the hotkey that shows its window (NULL = none), popup: show it
+ * at once. */
+LONG  sched_daemon(Report *rep, const char *popkey, BOOL popup);
+#define SCHED_POPKEY "ctrl alt b"
+
+/* ======================================================================
+ * schedui.c - the scheduler as a commodity, with a status window
+ * (Exchange: Show/Hide, Enable/Disable, Kill).  On the host a stand-in
+ * reads commands from the file $AMIBACKUP_SCHED_CTL, for the tests.
+ * ==================================================================== */
+#define SUI_NONE   0
+#define SUI_QUIT   1        /* Kill, Ctrl-C, AmiBackup STOP */
+#define SUI_CANCEL 2        /* stop the running job          */
+#define SUI_WAKE   3        /* resumed or enabled: look at the jobs again */
+typedef struct SchedUI SchedUI;
+SchedUI *sui_open(const char *popkey, BOOL popup);     /* NULL: none (then the rest do nothing) */
+void  sui_close(SchedUI *u);
+/* Serve the commodity and the window; with ticks, wait at most that long
+ * (50 = 1 s) for something to happen.  Returns a SUI_ code. */
+LONG  sui_poll(SchedUI *u, ULONG ticks);
+BOOL  sui_paused(SchedUI *u);                          /* Pause pressed     */
+BOOL  sui_disabled(SchedUI *u);                        /* Exchange: Disable */
+void  sui_job(SchedUI *u, const char *job, LONG mode); /* job NULL: none running */
+void  sui_progress(SchedUI *u, const char *what, ULONG files, ABQ bytes);
+void  sui_next(SchedUI *u, const char *job, const ABDate *when);   /* job NULL: nothing scheduled */
 
 #endif

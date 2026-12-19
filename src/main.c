@@ -97,12 +97,17 @@ static void find_path(void)
     if (!AddPart((STRPTR)AmiBackup_Path, FilePart((STRPTR)name), AB_PATHLEN)) AmiBackup_Path[0] = 0;
 }
 
-/* Workbench: does our icon carry the tooltype SCHEDULER? */
+/* Workbench: does our icon carry the tooltype SCHEDULER?  Also its
+ * commodity tooltypes CX_POPKEY and CX_POPUP=YES. */
+static char wb_popkey[64] = SCHED_POPKEY;
+static BOOL wb_popup = FALSE;
+
 static BOOL wb_scheduler(void)
 {
     struct DiskObject *dob;
     BOOL yes = FALSE;
     BPTR old;
+    STRPTR v;
     if (!AmiBackup_WBStartup || AmiBackup_WBStartup->sm_NumArgs < 1) return FALSE;
     IconBase = OpenLibrary("icon.library", 37);
     if (!IconBase) return FALSE;
@@ -110,6 +115,8 @@ static BOOL wb_scheduler(void)
     dob = GetDiskObject(AmiBackup_WBStartup->sm_ArgList[0].wa_Name);
     if (dob) {
         if (FindToolType(dob->do_ToolTypes, (STRPTR)"SCHEDULER")) yes = TRUE;
+        if ((v = FindToolType(dob->do_ToolTypes, (STRPTR)"CX_POPKEY")) != NULL) ab_strlcpy(wb_popkey, (const char *)v, sizeof(wb_popkey));
+        if ((v = FindToolType(dob->do_ToolTypes, (STRPTR)"CX_POPUP")) != NULL) wb_popup = MatchToolValue(v, (STRPTR)"YES");
         FreeDiskObject(dob);
     }
     CurrentDir(old);
@@ -135,7 +142,7 @@ static int amibackup_main(void)
             Report rep;
             memset(&rep, 0, sizeof(rep));
             rep.quiet = TRUE;                  /* no console: the job logs only */
-            result = (int)sched_daemon(&rep);
+            result = (int)sched_daemon(&rep, wb_popkey, wb_popup);
             goto cleanup;
         }
     }
