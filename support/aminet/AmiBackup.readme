@@ -1,0 +1,73 @@
+Short:        Full and incremental file backups
+Author:       John Hertell (direction), Claude Code (programming)
+Uploader:     chucky@thegang.nu (John Hertell)
+Type:         disk/bakup
+Version:      @VERSION@
+Architecture: m68k-amigaos >= 3.1.0
+Distribution: Aminet
+
+AmiBackup makes full and incremental backups of your files to another
+drive, and can restore them as they were on any backup date.  It keeps
+its own catalog of what it saved and does not rely on Archive bits.
+
+It is tested on real Amigas, but it is an early version: keep your other
+backups too, and try a restore before you depend on it.
+
+
+HOW IT WAS MADE
+
+ The code was written by an AI, Claude Code from Anthropic.  The idea,
+ the decisions and the testing on real Amigas are John Hertell's.  The
+ source is open, see the address below.
+
+
+WHAT IT DOES
+
+  - Choose what to save in one tree of all volumes, down to single files.
+    Skip files by name, pattern or size.
+  - Incremental backups save only what has changed.
+  - Restore everything, or only the files you pick, from any backup.
+    Protection bits, comments, dates and links are restored too.
+  - Works on any filesystem, and can restore to a different one.
+  - Finds the backups on a disk after a new installation, and can import
+    them as a job.
+  - Packs with any installed XPK packer.
+  - Deletes old backup sets by itself: "keep 4 full sets".
+  - Scheduler: a commodity that runs backups at the times you choose.
+  - Runs your own scripts before and after a backup.
+  - Everything can also be done from the Shell.
+  - The storage format is documented in FORMAT.md.
+  - The window is localised through locale.library (translation template
+    included).
+
+ It saves files, not the partition table (RDB) or boot blocks.
+
+
+REQUIREMENTS
+
+ AmigaOS 3.1 or later, any 68k CPU.  xpkmaster.library and a packer only
+ if you want compression.
+
+
+INSTALLATION
+
+ Copy AmiBackup with its icon to any drawer and start it.
+
+ For scheduled backups, also copy AmiBackup-Scheduler.info from the
+ WBStartup drawer of the archive to the WBStartup drawer of your system
+ disk.  Then select it, choose Information in the Workbench menu, and set
+ its Default Tool to where you put AmiBackup.
+
+ README.md explains the rest.
+
+
+SOURCE, NEWEST BUILD AND BUG REPORTS
+
+ https://github.com/ChuckyGang/AmiBackup
+
+ Versions for Linux, which can read the backups too, are there as well.
+
+
+LICENCE
+
+ MIT licence, see the file LICENSE in the archive.

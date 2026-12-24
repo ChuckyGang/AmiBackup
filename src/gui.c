@@ -1394,7 +1394,7 @@ out:
 
 static void about(struct Gui *g)
 {
-    char s[400];
+    char s[600];
     snprintf(s, sizeof(s), GS(MSG_ABOUT), AMIBACKUP_VERTITLE, AmiBackup_BuildStamp);
     tell(g->win, s);
 }

@@ -134,6 +134,32 @@ test:
 
 icon: $(program).info out/AmiBackup-Scheduler.info
 
+# The archive, from what is in out/ (does not compile anything; the release
+# job uses it too).
+LHA ?= out/AmiBackup.lha
+lha:
+	@python3 $(GENCAT) ct $(CD_FILE) obj/AmiBackup.ct yourlanguage
+	@python3 support/make_lha.py $(LHA) \
+	    AmiBackup/AmiBackup:$(program) \
+	    AmiBackup/AmiBackup.info:$(program).info \
+	    AmiBackup/WBStartup/AmiBackup-Scheduler.info:out/AmiBackup-Scheduler.info \
+	    AmiBackup/README.md:README.md \
+	    AmiBackup/FORMAT.md:docs/FORMAT.md \
+	    AmiBackup/LICENSE:LICENSE \
+	    AmiBackup/Catalogs/AmiBackup.cd:$(CD_FILE) \
+	    AmiBackup/Catalogs/AmiBackup.ct:obj/AmiBackup.ct \
+	    AmiBackup/Catalogs/README.txt:catalogs/README.txt \
+	    AmiBackup/support/gencat.py:support/gencat.py
+
+# Both files for Aminet. The version comes from version.h.
+aminet: all
+	@mkdir -p out/aminet
+	@$(MAKE) --no-print-directory lha LHA=out/aminet/AmiBackup.lha
+	@v=$$(sed -n 's/^#define AMIBACKUP_VERNUM *"\(.*\)".*/\1/p' src/version.h); \
+	  test -n "$$v" && sed "s/@VERSION@/$$v/" support/aminet/AmiBackup.readme >out/aminet/AmiBackup.readme
+
+.PHONY: lha aminet
+
 $(program).info: support/icon.png support/make_icon.py
 	$(info Generating $@)
 	@python3 support/make_icon.py $@

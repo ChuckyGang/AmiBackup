@@ -153,7 +153,7 @@ MSG_ERR_SCHED
 The scheduler could not be started.
 ;
 MSG_ABOUT
-%s\nBuilt %s\n\nFull and incremental backups with its own catalog\n(no Archive bits), restore to any date, pruning.\n\nDirector: John Hertell - chucky@thegang.nu\nCode: Claude Code (Anthropic)\n\nFree software, MIT licence.
+%s\nBuilt %s\n\nFull and incremental backups with its own catalog\n(no Archive bits), restore to any date, pruning.\n\nDirector: John Hertell - chucky@thegang.nu\nCode: Claude Code (Anthropic)\n\nhttps://github.com/ChuckyGang/AmiBackup\n\nFree software, MIT licence.
 ;
 ;--------------------------------------------------------------------------
 ; job editor

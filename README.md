@@ -16,10 +16,10 @@ date. It also prunes old backups by itself and can run on a schedule.
 AmigaOS 3.1 with a 68000 or better. There is a Linux build of the same
 code, used by the tests and handy for reading backups on a PC.
 
-**Experimental.** It has passed every test described below, and a whole
-Workbench (11000 files) backed up in an emulator was restored to a real
-Amiga and booted. That is still little use on real machines: keep your
-current backups too, and try a restore before you depend on it.
+**Early version.** It is tested on real Amigas and has passed every test
+described below; among others a whole Workbench (11000 files) was restored
+to a real Amiga and booted. Keep your current backups too, and try a
+restore before you depend on it.
 
 ## Download
 
@@ -195,6 +195,7 @@ toolchain (the VS Code extension's `m68k-amiga-elf-gcc` and `elf2hunk`).
 ```
 make                          Amiga program: out/AmiBackup (+ .info)
 make BARTMAN=/path/to/bartman/bin/linux
+make aminet                   out/aminet/AmiBackup.lha and .readme, ready to upload
 make linux                    Linux CLI: host/amibackup
 make linux-gui                Linux window: host/amibackup-gui (libsdl2-dev)
 make test                     engine tests on Linux
