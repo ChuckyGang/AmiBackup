@@ -101,6 +101,14 @@ to the original places or to a directory of your choice. **Check first**
 reads everything without writing, to see whether the archive is sound
 and what would happen.
 
+**Disaster recovery** (a new install, or another machine): no job is
+needed. Click **Restore...** and pick the backup disk, or a directory on
+it. AmiBackup looks there and two directory levels down; if it finds the
+backups of several jobs you choose one. If this install already has jobs,
+use **Other backup...** in the restore window. On a fresh Workbench, set
+**Existing files** to overwrite if you want your own versions of the files
+the installation put there.
+
 **Scheduler** starts or stops the background scheduler. To start it at
 every boot, copy `WBStartup/AmiBackup-Scheduler.info` from the archive to
 `SYS:WBStartup`. It is a project icon: its **Default Tool** (Information
@@ -140,8 +148,8 @@ AmiBackup SCHEDULER [CX_POPKEY=<hotkey>] [CX_POPUP]
 otherwise an incremental. Dates: `2026-12-18` or `"2026-12-18 14:30"`, which
 picks the newest backup made by then.
 
-**Disaster recovery:** after a reinstall the job settings are gone, so
-point AmiBackup at the job directory instead of using a job name:
+**Disaster recovery** in the Shell: after a reinstall the job settings are
+gone, so point AmiBackup at the job directory instead of using a job name:
 
 ```
 AmiBackup FROM=Backup:AmiBackup/Work RESTORE ORIGINAL
@@ -197,7 +205,8 @@ FORMAT.md.
 
 `python3 test/guitest.py` drives the window headless through the same steps
 a user would take: tick and untick in the selection tree (including a file
-the filters skip), full, incremental, untick in the restore tree, restore.
+the filters skip), full, incremental, untick in the restore tree, restore,
+and a restore on an install without any job.
 
 The Amiga build itself was checked under [vamos](https://github.com/cnvogelg/amitools)
 (full, incremental, list, contents, verify, restore, and the format reader

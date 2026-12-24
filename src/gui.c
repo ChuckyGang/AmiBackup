@@ -8,6 +8,7 @@
  *   job editor    settings of one job (docs/FORMAT.md 6)
  *   file browser  include / exclude paths, a directory at a time
  *   restore       pick a backup, mark what to restore, where to
+ *   find backup   backups of another installation (no job needed)
  *
  * Backups and restores run synchronously; the Report callbacks drain the
  * windows' message ports so Stop and redraws work meanwhile.
@@ -55,7 +56,8 @@ enum {
 };
 
 /* the restore window's gadgets (poll() needs RID_STOP) */
-enum { RID_BACKUPS = 300, RID_FILES, RID_TARGET, RID_TO, RID_TOPICK, RID_OVERWRITE, RID_CHECK, RID_RESTORE, RID_STOP, RID_CLOSE };
+enum { RID_BACKUPS = 300, RID_FILES, RID_TARGET, RID_TO, RID_TOPICK, RID_OVERWRITE, RID_CHECK, RID_RESTORE, RID_STOP, RID_CLOSE, RID_OTHER,
+       FID_LIST, FID_OPEN, FID_CANCEL };
 
 struct Line { struct Node node; char text[1]; };
 
@@ -66,7 +68,7 @@ struct Gui {
     struct Window *win;
     struct Gadget *glist, *g_jobs, *g_info[5], *g_log, *g_stop, *g_sched;
     struct Gadget *busyinfo;      /* a sub window's text line for the progress */
-    struct Gadget *busygads[4];   /* its buttons to grey out while busy, [0] = its Stop */
+    struct Gadget *busygads[5];   /* its buttons to grey out while busy, [0] = its Stop */
     struct List    jobl;
     struct Node    jobnode[MAXJOBS];
     char           jobname[MAXJOBS][32];
@@ -368,7 +370,7 @@ static void busy(struct Gui *g, struct Window *w, BOOL on)
     disable(g->g_stop, g->win, !on);
     if (w != g->win) {
         ULONG i;
-        for (i = 0; i < 4; i++) if (g->busygads[i]) disable(g->busygads[i], w, i == 0 ? !on : on);
+        for (i = 0; i < 5; i++) if (g->busygads[i]) disable(g->busygads[i], w, i == 0 ? !on : on);
     }
     if (!on) lines_attach(g);
 }
@@ -802,8 +804,101 @@ out:
 /* restore window                                                      */
 /* ------------------------------------------------------------------ */
 
-static void restore_window(struct Gui *g, const char *jobname)
+/* Several job directories were found: which one?  Returns its number or -1. */
+static LONG choose_backup(struct Gui *g, char (*path)[FOUND_PATHLEN], LONG n)
 {
+    struct Node *nodes = (struct Node *)AllocVec(sizeof(struct Node) * (ULONG)n, MEMF_PUBLIC | MEMF_CLEAR);
+    struct Gadget *gl = NULL, *prev, *g_list;
+    struct NewGadget ng;
+    struct Window *w = NULL;
+    struct List l;
+    UWORD pad = 4, bh = g->fh + 4, ww = g->win_w < 500 ? g->win_w : 500, lh = 8 * (g->fh + 1) + 4, y;
+    LONG i, cur = 0, res = -1;
+    BOOL done = FALSE;
+
+    if (!nodes) return -1;
+    init_list(&l);
+    for (i = 0; i < n; i++) { nodes[i].ln_Name = path[i]; AddTail(&l, &nodes[i]); }
+    if (!CreateContext(&gl)) goto out;
+    memset(&ng, 0, sizeof(ng));
+    ng.ng_VisualInfo = g->vi;
+    ng.ng_TextAttr = g->scr->Font;
+    y = g->bor_t + pad;
+    ng.ng_LeftEdge = g->bor_l + pad; ng.ng_TopEdge = y;
+    ng.ng_Width = ww - g->bor_l - g->bor_r - 2 * pad; ng.ng_Height = lh;
+    prev = g_list = mk(gl, &ng, LISTVIEW_KIND, NULL, FID_LIST, 0, GTLV_Labels, (IPTR)&l, GTLV_ShowSelected, 0);
+    y += lh + pad;
+    ng.ng_TopEdge = y; ng.ng_Height = bh; ng.ng_Width = 14 * g->cw;
+    prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_OPENBAK), FID_OPEN, PLACETEXT_IN, 0, 0, 0, 0);
+    ng.ng_LeftEdge = ww - g->bor_r - pad - ng.ng_Width;
+    prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_CANCEL), FID_CANCEL, PLACETEXT_IN, 0, 0, 0, 0);
+    if (!prev) goto out;
+    w = open_win(g, GS(MSG_FIND_FOUND), ww, (UWORD)(y + bh + pad + g->bor_b), gl);
+    if (!w) goto out;
+    tag_set(g_list, w, GTLV_Selected, 0);
+    while (!done) {
+        struct IntuiMessage *m;
+        WaitPort(w->UserPort);
+        while (!done && (m = GT_GetIMsg(w->UserPort)) != NULL) {
+            ULONG cls = m->Class;
+            UWORD code = m->Code;
+            struct Gadget *gad = (struct Gadget *)m->IAddress;
+            GT_ReplyIMsg(m);
+            if (cls == IDCMP_CLOSEWINDOW) done = TRUE;
+            else if (cls == IDCMP_REFRESHWINDOW) { GT_BeginRefresh(w); GT_EndRefresh(w, TRUE); }
+            else if (cls == IDCMP_GADGETUP) {
+                if (gad->GadgetID == FID_LIST) cur = code;
+                else if (gad->GadgetID == FID_OPEN) { res = cur; done = TRUE; }
+                else if (gad->GadgetID == FID_CANCEL) done = TRUE;
+            }
+        }
+    }
+out:
+    if (w) CloseWindow(w);
+    if (gl) FreeGadgets(gl);
+    FreeVec(nodes);
+    return res;
+}
+
+/* Ask for a disk or directory and find the job directory in it, for
+ * backups this installation has no job for (after a reinstall, or from
+ * another machine).  win: the window to put requesters on. */
+#define MAXFOUND 32
+static BOOL find_backup(struct Gui *g, struct Window *win, char *jobdir, ULONG size)
+{
+    char (*found)[FOUND_PATHLEN] = AllocVec(FOUND_PATHLEN * MAXFOUND, MEMF_PUBLIC | MEMF_CLEAR);
+    char *dir = (char *)AllocVec(AB_PATHLEN, MEMF_PUBLIC | MEMF_CLEAR);
+    BOOL ok = FALSE;
+    while (found && dir && pick_drawer(g, GS(MSG_FIND_TITLE), dir, dir, AB_PATHLEN) && dir[0]) {
+        char msg[FOUND_PATHLEN + 120];
+        LONG n, i;
+        if (strlen(dir) >= FOUND_PATHLEN) dir[FOUND_PATHLEN - 1] = 0;
+        snprintf(msg, sizeof(msg), GS(MSG_FIND_SEARCHING), dir);
+        set_status(g, msg);
+        plat_quiet(TRUE);
+        n = repo_search(dir, 2, found, MAXFOUND);
+        plat_quiet(FALSE);
+        set_status(g, "");
+        if (!n) {                                        /* say so, pick again */
+            snprintf(msg, sizeof(msg), GS(MSG_FIND_NONE), dir);
+            tell(win, msg);
+            continue;
+        }
+        i = n == 1 ? 0 : choose_backup(g, found, n);
+        if (i >= 0) { ab_strlcpy(jobdir, found[i], size); ok = TRUE; }
+        break;
+    }
+    if (found) FreeVec(found);
+    if (dir) FreeVec(dir);
+    return ok;
+}
+
+/* The backups of a job of this installation (jobname), or those in a job
+ * directory (fromdir, the job settings are not needed).  TRUE: the user
+ * chose another job directory, now in fromdir (AB_PATHLEN bytes). */
+static BOOL restore_window(struct Gui *g, const char *jobname, char *fromdir)
+{
+    BOOL other = FALSE;
     Job *j = (Job *)AllocVec(sizeof(Job), MEMF_PUBLIC | MEMF_CLEAR);
     Job *rules = (Job *)AllocVec(sizeof(Job), MEMF_PUBLIC | MEMF_CLEAR);
     char *jobdir = (char *)AllocVec(AB_PATHLEN * 2, MEMF_PUBLIC | MEMF_CLEAR), *catpath;
@@ -811,7 +906,7 @@ static void restore_window(struct Gui *g, const char *jobname)
     struct List bl;
     struct Node *bn = NULL;
     char (*bt)[80] = NULL;
-    struct Gadget *gl = NULL, *prev, *g_bak, *g_target, *g_to, *g_ow, *g_info, *g_check, *g_rest, *g_stp, *g_files;
+    struct Gadget *gl = NULL, *prev, *g_bak, *g_target, *g_to, *g_ow, *g_info, *g_check, *g_rest, *g_stp, *g_files, *g_other;
     struct NewGadget ng;
     struct Window *w = NULL;
     static char *targetl[3], *owl[4];
@@ -823,12 +918,23 @@ static void restore_window(struct Gui *g, const char *jobname)
 
     if (!j || !rules || !jobdir) goto out;
     catpath = jobdir + AB_PATHLEN;
-    if (!job_load_named(j, jobname)) { tell(g->win, GS(MSG_ERR_LOADJOB)); goto out; }
-    job_dir(j, jobdir, AB_PATHLEN);
+    if (jobname) {
+        if (!job_load_named(j, jobname)) { tell(g->win, GS(MSG_ERR_LOADJOB)); goto out; }
+        job_dir(j, jobdir, AB_PATHLEN);
+    } else {
+        job_init(j);
+        ab_strlcpy(jobdir, fromdir, AB_PATHLEN);
+        ab_strlcpy(j->name, ab_basename(jobdir), sizeof(j->name));
+    }
     plat_quiet(TRUE);
-    listed = plat_exists(j->dest) && repo_list(jobdir, &l, TRUE);
+    listed = (!jobname || plat_exists(j->dest)) && repo_list(jobdir, &l, TRUE);
     plat_quiet(FALSE);
-    if (!listed || !l.n) { tell(g->win, GS(MSG_ERR_NOBACKUPS)); goto out; }
+    if (!listed || !l.n) {
+        char q[300];
+        snprintf(q, sizeof(q), GS(MSG_FIND_NOBACKUPS), j->name);
+        if (ask(g->win, q, GS(MSG_FIND_GADGETS))) other = find_backup(g, g->win, fromdir, AB_PATHLEN);
+        goto out;
+    }
     job_init(rules);
     bn = (struct Node *)AllocVec(sizeof(struct Node) * (ULONG)l.n, MEMF_PUBLIC | MEMF_CLEAR);
     bt = AllocVec(80 * (ULONG)l.n, MEMF_PUBLIC | MEMF_CLEAR);
@@ -867,6 +973,9 @@ static void restore_window(struct Gui *g, const char *jobname)
     y += g->fh + 4 + pad;
     ng.ng_TopEdge = y; ng.ng_Height = bh; ng.ng_Width = 16 * g->cw;
     prev = g_files = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_FILES), RID_FILES, PLACETEXT_IN, 0, 0, 0, 0);
+    ng.ng_Width = textw(g, GS(MSG_BTN_OTHERBAK)) + 2 * g->cw;
+    ng.ng_LeftEdge = x0 + iw - 2 * pad - ng.ng_Width;
+    prev = g_other = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_OTHERBAK), RID_OTHER, PLACETEXT_IN, 0, 0, 0, 0);
     y += bh + pad;
     ng.ng_LeftEdge = x0 + lbl; ng.ng_TopEdge = y; ng.ng_Width = 22 * g->cw;
     prev = g_target = mk(prev, &ng, CYCLE_KIND, GS(MSG_RESTORE_TARGET), RID_TARGET, PLACETEXT_LEFT, GTCY_Labels, (IPTR)targetl, GTCY_Active, 1);
@@ -963,7 +1072,7 @@ static void restore_window(struct Gui *g, const char *jobname)
                 o.check_only = gad->GadgetID == RID_CHECK;
                 grep_init(&gr, g);
                 g->busyinfo = g_info;
-                g->busygads[0] = g_stp; g->busygads[1] = g_check; g->busygads[2] = g_rest; g->busygads[3] = g_files;
+                g->busygads[0] = g_stp; g->busygads[1] = g_check; g->busygads[2] = g_rest; g->busygads[3] = g_files; g->busygads[4] = g_other;
                 busy(g, w, TRUE);
                 rc = restore_run(&o, &gr.r);
                 busy(g, w, FALSE);
@@ -980,6 +1089,10 @@ static void restore_window(struct Gui *g, const char *jobname)
                 else if (!o.check_only) tell(w, msg);
                 break;
             }
+            case RID_OTHER:
+                if (find_backup(g, w, fromdir, AB_PATHLEN)) other = done = TRUE;
+                else drain(w);
+                break;
             case RID_CLOSE:
                 done = TRUE;
                 break;
@@ -996,6 +1109,25 @@ out:
     if (rules) { job_free(rules); FreeVec(rules); }
     if (jobdir) FreeVec(jobdir);
     drain(g->win);
+    return other;
+}
+
+/* Restore...: the selected job's backups; without a job, or when it has
+ * none, those of another installation. */
+static void restore(struct Gui *g)
+{
+    char *dir = (char *)AllocVec(AB_PATHLEN, MEMF_PUBLIC | MEMF_CLEAR), name[32];
+    BOOL more;
+    if (!dir) return;
+    if (g->sel >= 0 && g->sel < g->njobs) {
+        ab_strlcpy(name, g->jobname[g->sel], sizeof(name));
+        more = restore_window(g, name, dir);
+    } else {
+        more = ask(g->win, GS(MSG_FIND_NOJOB), GS(MSG_FIND_GADGETS)) && find_backup(g, g->win, dir, AB_PATHLEN);
+        drain(g->win);
+    }
+    while (more && !g->quit) more = restore_window(g, NULL, dir);
+    FreeVec(dir);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1222,7 +1354,7 @@ static void handle(struct Gui *g, ULONG cls, UWORD code, struct Gadget *gad)
     case GID_DELETE:  delete_job(g); break;
     case GID_FULL:    run_backup(g, BK_FULL); break;
     case GID_INCR:    run_backup(g, BK_INCR); break;
-    case GID_RESTORE: if (g->sel >= 0 && g->sel < g->njobs) { char n[32]; ab_strlcpy(n, g->jobname[g->sel], sizeof(n)); restore_window(g, n); } break;
+    case GID_RESTORE: restore(g); break;
     case GID_VERIFY:  run_verify(g, FALSE); break;
     case GID_PRUNE:   run_verify(g, TRUE); break;
     case GID_SCHED:   toggle_scheduler(g); break;

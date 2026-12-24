@@ -33,7 +33,7 @@ MSG_FILES
 files
 ;
 MSG_WELCOME
-Welcome. Make a job with New, then run a full backup.
+Welcome. Make a job with New, then run a full backup. To get files back on a new installation, click Restore: no job is needed.
 ;
 ;--------------------------------------------------------------------------
 ; main window
@@ -490,3 +490,30 @@ Script after
 ;
 MSG_ED_AFTERALWAYS
 Run it also after a stopped or failed job
+;
+MSG_BTN_OTHERBAK
+Other backup...
+;
+MSG_FIND_TITLE
+Where is the backup? Pick its disk or directory
+;
+MSG_FIND_NOJOB
+There is no job here yet. To restore a backup made\nby another installation, show AmiBackup the disk\nor directory it is in.
+;
+MSG_FIND_NOBACKUPS
+%s has no backups yet, or its\ndestination is not available.\n\nLook for a backup somewhere else?
+;
+MSG_FIND_GADGETS
+Find backup...|Cancel
+;
+MSG_FIND_SEARCHING
+Looking for backups in %s ...
+;
+MSG_FIND_NONE
+No backups found in\n%s\nor in the two directory levels below it.
+;
+MSG_FIND_FOUND
+Backups found
+;
+MSG_BTN_OPENBAK
+Open

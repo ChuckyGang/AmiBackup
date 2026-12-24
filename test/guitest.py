@@ -11,6 +11,9 @@ with two "volumes" A and B (AMIBACKUP_ROOTS):
          unticking A/Docs in the restore tree, into a drawer made with
          "New drawer..." in the directory picker (third root Z)
 
+  run 3  Stop during a restore, View log
+  run 4  restore on an installation without jobs (disaster recovery)
+
 then checks the job file, the backups (independent format reader) and the
 restored files.
 
@@ -30,6 +33,8 @@ MAIN_EDIT, MAIN_FULL, MAIN_INCR, MAIN_RESTORE = 3, 5, 6, 7
 ED_SELECT, ED_KEEP, ED_SAVE = 204, 221, 223
 TREE_DONE = 406
 RS_FILES, RS_TO, RS_TOPICK, RS_RESTORE, RS_STOP, RS_CLOSE = 301, 303, 304, 307, 308, 309
+RS_OTHER, FIND_LIST, FIND_OPEN = 310, 311, 312
+PICK_PATH = 407
 NAME_FIELD = 450
 
 def files_under(root):
@@ -123,6 +128,35 @@ def main():
     if r.returncode != 0:
         print('FAIL stop run rc %d\n%s' % (r.returncode, r.stdout[-1500:])); fails += 1
 
+    # run 4: disaster recovery, an installation without jobs.  Picking a
+    # directory without backups says so and asks again; then the disk
+    # (two jobs on it, two levels down): choose the second one (Work)
+    disk, jobs2, out4, out5 = (os.path.join(work, n) for n in ('disk', 'jobs2', 'out4', 'out5'))
+    os.makedirs(jobs2)
+    shutil.copytree(dest, os.path.join(disk, 'AmiBackup'))
+    shutil.copytree(os.path.join(dest, 'Work'), os.path.join(disk, 'AmiBackup', 'Boot'))
+    p4 = ['gadid %d' % MAIN_RESTORE, 'expect no job here yet'] + shot('nojob') + ['gad Find backup...',
+          'set %d %s' % (PICK_PATH, B)] + shot('find') + ['gad OK', 'expect No backups found', 'gad OK',
+          'set %d %s' % (PICK_PATH, disk), 'gad OK',
+          'expect Backups found', 'expect ' + os.path.join(disk, 'AmiBackup', 'Boot')] + shot('found')
+    p4 += ['lvrow %d 1' % FIND_LIST, 'gadid %d' % FIND_OPEN, 'expect Restore from Work'] + shot('found_restore')
+    p4 += ['set %d %s' % (RS_TO, out4), 'gadid %d' % RS_RESTORE, 'gad OK']
+    # a single job directory opens at once
+    p4 += ['gadid %d' % RS_OTHER, 'set %d %s' % (PICK_PATH, os.path.join(disk, 'AmiBackup', 'Boot')), 'gad OK',
+           'expect Restore from Boot', 'set %d %s' % (RS_TO, out5), 'gadid %d' % RS_RESTORE, 'gad OK',
+           'gadid %d' % RS_CLOSE, 'quit', '']
+    open(script, 'w').write('\n'.join(p4))
+    r = subprocess.run([GUI], env=dict(env, AMIBACKUP_JOBS=jobs2), capture_output=True, text=True, timeout=300)
+    if r.returncode != 0:
+        print('FAIL recovery run rc %d\n%s' % (r.returncode, r.stdout[-1500:])); fails += 1
+    want4 = {'junk.bak', 'top.txt', 'song.mod', 'letter.txt', 'note.txt'}
+    for o in (out4, out5):
+        have = files_under(o) if os.path.isdir(o) else {}
+        if set(have) != want4 or have.get('top.txt') != b'top, changed\n':
+            print('FAIL recovery into %s: %s' % (o, sorted(have))); fails += 1
+    if os.listdir(jobs2):
+        print('FAIL recovery made a job: %s' % os.listdir(jobs2)); fails += 1
+
     jobdir = os.path.join(dest, 'Work')
     try:
         baks = abformat.check_jobdir(jobdir)
@@ -142,7 +176,7 @@ def main():
         print('FAIL restored %s, expected %s' % (sorted(got), sorted(expect))); fails += 1
 
     print('guitest: %s' % ('OK   tree: tick volume, untick dir, keep filtered file, second volume; '
-                           'full, incremental, restore tree, picker + new drawer, Stop, View log' if not fails else '%d failure(s)' % fails))
+                           'full, incremental, restore tree, picker + new drawer, Stop, View log, recovery without a job' if not fails else '%d failure(s)' % fails))
     if not fails:
         shutil.rmtree(work)
     else:

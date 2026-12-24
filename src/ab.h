@@ -326,6 +326,11 @@ typedef struct {
 BOOL  repo_list(const char *jobdir, BakList *l, BOOL sizes);
 void  repo_free(BakList *l);
 void  repo_catpath(const char *jobdir, const BakInfo *b, char *buf, ULONG size);
+/* Look for job directories (they hold *.cat files) in `dir` and up to
+ * `depth` levels below it, for a machine without the job settings.  Fills
+ * path[], sorted; returns the count (at most max).  Links are not followed. */
+#define FOUND_PATHLEN 256
+LONG  repo_search(const char *dir, LONG depth, char (*path)[FOUND_PATHLEN], LONG max);
 /* Delete what interrupted backups left.  Returns the number of files. */
 LONG  repo_cleanup(const char *jobdir, Report *rep);
 /* Keep the newest `keep` sets.  Returns the number of sets deleted. */

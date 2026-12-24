@@ -128,6 +128,58 @@ BOOL repo_list(const char *jobdir, BakList *l, BOOL sizes)
     return TRUE;
 }
 
+/* ---- finding job directories ------------------------------------------ */
+typedef struct DirName { struct DirName *next; char name[AB_NAMELEN]; } DirName;
+typedef struct { DirName *dirs; BOOL isjob, wantdirs; } SearchDir;
+
+static BOOL search_fn(void *ud, const PInfo *pi)
+{
+    SearchDir *s = (SearchDir *)ud;
+    if (pi->type == REC_FILE && stamp_name(pi->name, ".cat", NULL)) { s->isjob = TRUE; return FALSE; }
+    if (pi->type == REC_DIR && s->wantdirs) {
+        DirName *d = (DirName *)mem_alloc(sizeof(DirName));
+        if (!d) return FALSE;
+        ab_strlcpy(d->name, pi->name, sizeof(d->name));
+        d->next = s->dirs;
+        s->dirs = d;
+    }
+    return TRUE;
+}
+
+static LONG search_dir(const char *dir, LONG depth, char (*path)[FOUND_PATHLEN], LONG n, LONG max)
+{
+    SearchDir s;
+    DirName *d;
+    if (n >= max) return n;
+    s.dirs = NULL; s.isjob = FALSE; s.wantdirs = depth > 0;
+    plat_scandir(dir, search_fn, &s);
+    if (s.isjob && strlen(dir) < FOUND_PATHLEN) ab_strlcpy(path[n++], dir, FOUND_PATHLEN);
+    while ((d = s.dirs) != NULL) {
+        s.dirs = d->next;
+        if (!s.isjob) {
+            char *sub = (char *)mem_alloc(AB_PATHLEN);
+            if (sub) {
+                ab_join(sub, AB_PATHLEN, dir, d->name);
+                n = search_dir(sub, depth - 1, path, n, max);
+                mem_free(sub);
+            }
+        }
+        mem_free(d);
+    }
+    return n;
+}
+
+LONG repo_search(const char *dir, LONG depth, char (*path)[FOUND_PATHLEN], LONG max)
+{
+    LONG n = search_dir(dir, depth, path, 0, max), i, k;
+    for (i = 1; i < n; i++)
+        for (k = i; k > 0 && ab_stricmp(path[k - 1], path[k]) > 0; k--) {
+            char t[FOUND_PATHLEN];
+            memcpy(t, path[k], sizeof(t)); memcpy(path[k], path[k - 1], sizeof(t)); memcpy(path[k - 1], t, sizeof(t));
+        }
+    return n;
+}
+
 LONG repo_find(const BakList *l, const ABDate *when)
 {
     LONG i;
