@@ -160,14 +160,14 @@ aminet: all
 
 .PHONY: lha aminet
 
-$(program).info: support/icon.png support/make_icon.py
+$(program).info: support/icon.png support/icon_sel.png support/make_icon.py
 	$(info Generating $@)
 	@python3 support/make_icon.py $@
 
 # The scheduler's project icon for WBStartup: Default Tool = where AmiBackup is.
-out/AmiBackup-Scheduler.info: support/icon.png support/make_icon.py
+out/AmiBackup-Scheduler.info: support/scheduler.png support/scheduler_sel.png support/make_icon.py
 	$(info Generating $@)
-	@python3 support/make_icon.py --project Work:Tools/AmiBackup $@ SCHEDULER "CX_POPKEY=ctrl alt b" "(CX_POPUP=YES)"
+	@python3 support/make_icon.py $@ --image scheduler --project Work:Tools/AmiBackup --tooltypes SCHEDULER "CX_POPKEY=ctrl alt b" "(CX_POPUP=YES)"
 
 ifeq ($(NEED_ELF2HUNK),1)
 
