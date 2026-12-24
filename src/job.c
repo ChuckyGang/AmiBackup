@@ -128,6 +128,7 @@ static BOOL parse_line(Job *j, char *line)
     ab_trim(key); ab_trim(val);
     if (!ab_stricmp(key, "Name")) ab_strlcpy(j->name, val, sizeof(j->name));
     else if (!ab_stricmp(key, "Destination")) ab_strlcpy(j->dest, val, sizeof(j->dest));
+    else if (!ab_stricmp(key, "Directory")) ab_strlcpy(j->dir, val, sizeof(j->dir));
     else if (!ab_stricmp(key, "Source")) {
         if (j->nsrc < AB_MAXSRC && val[0]) ab_strlcpy(j->src[j->nsrc++], val, sizeof(j->src[0]));
     }
@@ -209,6 +210,7 @@ BOOL job_save(const Job *j, const char *path)
     }
     putl(&b, "Name", j->name);
     putl(&b, "Destination", j->dest);
+    if (j->dir[0]) putl(&b, "Directory", j->dir);
     for (i = 0; i < j->nsrc; i++) putl(&b, "Source", j->src[i]);
     for (i = 0; i < j->nrules; i++) putl(&b, j->rules[i].include ? "Include" : "Exclude", j->rules[i].path);
     putl(&b, "SkipFiles", j->skip);
@@ -242,7 +244,7 @@ void job_path(const char *name, char *buf, ULONG size)
     ab_join(buf, size, plat_jobdir(), f);
 }
 
-void job_dir(const Job *j, char *buf, ULONG size) { ab_join(buf, size, j->dest, j->name); }
+void job_dir(const Job *j, char *buf, ULONG size) { ab_join(buf, size, j->dest, j->dir[0] ? j->dir : j->name); }
 
 BOOL job_load_named(Job *j, const char *name)
 {
@@ -292,4 +294,86 @@ LONG job_list(char names[][32], LONG max)
             memcpy(t, names[k], 32); memcpy(names[k], names[k - 1], 32); memcpy(names[k - 1], t, 32);
         }
     return l.n;
+}
+
+/* ---- importing --------------------------------------------------------- */
+
+static BOOL same_dir(const char *a, const char *b)
+{
+    char *x;
+    BOOL same = !ab_stricmp(a, b);
+    if (same) return TRUE;
+    x = (char *)mem_alloc(AB_PATHLEN * 2);
+    if (!x) return FALSE;
+    same = plat_exists(a) && plat_fullpath(a, x, AB_PATHLEN) &&
+           plat_fullpath(b, x + AB_PATHLEN, AB_PATHLEN) && !ab_stricmp(x, x + AB_PATHLEN);
+    mem_free(x);
+    return same;
+}
+
+LONG job_import(const char *jobdir, char *name)
+{
+    Job *j = (Job *)mem_alloc(sizeof(Job));
+    char *path = (char *)mem_alloc(AB_PATHLEN);
+    char (*names)[32] = mem_alloc(32 * 64);
+    const char *base = ab_basename(jobdir);
+    char want[32];
+    BakList l;
+    LONG rc = IMP_SAVE, n, i;
+    ULONG plen;
+
+    memset(&l, 0, sizeof(l));
+    if (!j || !path || !names) goto out;
+    job_init(j);
+    if (!repo_list(jobdir, &l, FALSE) || !l.n) { rc = IMP_NONE; goto out; }
+    plen = (ULONG)(base - jobdir);
+    if (!base[0] || !plen) { rc = IMP_ROOT; goto out; }
+
+    n = job_list(names, 64);
+    for (i = 0; i < n; i++) {                          /* already a job here? */
+        BOOL same = FALSE;
+        if (job_load_named(j, names[i])) { job_dir(j, path, AB_PATHLEN); same = same_dir(path, jobdir); }
+        job_free(j);
+        if (same) { ab_strlcpy(name, names[i], 32); rc = IMP_EXISTS; goto out; }
+    }
+
+    ab_join(path, AB_PATHLEN, jobdir, "Job");
+    if (!job_load(j, path)) {                          /* lost: from the newest catalog */
+        CatHdr *h = (CatHdr *)mem_alloc(sizeof(CatHdr));
+        ULONG cnt;
+        job_free(j);
+        job_init(j);
+        repo_catpath(jobdir, &l.b[l.n - 1], path, AB_PATHLEN);
+        if (h && cat_peek(path, h, &cnt)) {
+            ab_strlcpy(j->name, h->job, sizeof(j->name));
+            ab_strlcpy(j->xpk, h->xpk, sizeof(j->xpk));
+            for (i = 0; i < h->nsrc && i < AB_MAXSRC; i++) ab_strlcpy(j->src[j->nsrc++], h->src[i].spec, sizeof(j->src[0]));
+        }
+        if (h) mem_free(h);
+    }
+    j->sched = FALSE;                                  /* two machines must not fill one set */
+    ab_strlcpy(j->dir, base, sizeof(j->dir));
+    if (plen > 1 && jobdir[plen - 1] == '/') plen--;
+    if (plen >= sizeof(j->dest)) goto out;
+    memcpy(j->dest, jobdir, plen);
+    j->dest[plen] = 0;
+
+    if (!job_valid_name(j->name)) ab_strlcpy(j->name, base, sizeof(j->name));
+    if (!job_valid_name(j->name)) ab_strlcpy(j->name, "Imported", sizeof(j->name));
+    ab_strlcpy(want, j->name, sizeof(want));
+    for (i = 2; i < 100; i++) {
+        job_path(j->name, path, AB_PATHLEN);
+        if (!plat_exists(path)) break;
+        want[27] = 0;                                  /* room for the number */
+        snprintf(j->name, sizeof(j->name), "%s %ld", want, i);
+    }
+    if (i == 100 || !job_save_named(j)) goto out;
+    ab_strlcpy(name, j->name, 32);
+    rc = IMP_OK;
+out:
+    repo_free(&l);
+    if (j) { job_free(j); mem_free(j); }
+    if (path) mem_free(path);
+    if (names) mem_free(names);
+    return rc;
 }

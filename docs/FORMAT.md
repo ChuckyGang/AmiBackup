@@ -267,6 +267,7 @@ marked *(list)*.
 |-----|---------|---------|
 | `Name` | `Work` | job name, also the name of its directory at the destination |
 | `Destination` | `Backup:AmiBackup` | where the job directory is |
+| `Directory` | `Work` | name of the job directory if it is not the job's name (imported jobs) |
 | `Source` *(list)* | `DH0:` | a directory or volume to back up |
 | `Include` *(list)* | `DH0:T/Keep` | always back up this path |
 | `Exclude` *(list)* | `DH0:T` | never back up this path |

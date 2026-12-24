@@ -3,7 +3,7 @@
  *
  *   main window   jobs | job information
  *                 New  Edit  Delete  Full backup  Incremental  Restore...
- *                 Verify  Prune  Scheduler  About  Stop
+ *                 Verify  Prune  Scheduler  View log  Import...  About  Stop
  *                 log, status line
  *   job editor    settings of one job (docs/FORMAT.md 6)
  *   file browser  include / exclude paths, a directory at a time
@@ -52,7 +52,8 @@
 /* ------------------------------------------------------------------ */
 enum {
     GID_JOBS = 1, GID_NEW, GID_EDIT, GID_DELETE, GID_FULL, GID_INCR, GID_RESTORE,
-    GID_VERIFY, GID_PRUNE, GID_SCHED, GID_ABOUT, GID_STOP, GID_LOG, GID_INFO, GID_VIEWLOG, LID_LIST, LID_CLOSE
+    GID_VERIFY, GID_PRUNE, GID_SCHED, GID_ABOUT, GID_STOP, GID_LOG, GID_INFO, GID_VIEWLOG, LID_LIST, LID_CLOSE,
+    GID_IMPORT
 };
 
 /* the restore window's gadgets (poll() needs RID_STOP) */
@@ -356,7 +357,7 @@ static void grep_init(struct GRep *gr, struct Gui *g)
 
 static void busy(struct Gui *g, struct Window *w, BOOL on)
 {
-    static const UWORD ids[] = { GID_NEW, GID_EDIT, GID_DELETE, GID_FULL, GID_INCR, GID_RESTORE, GID_VERIFY, GID_PRUNE, GID_SCHED, GID_VIEWLOG };
+    static const UWORD ids[] = { GID_NEW, GID_EDIT, GID_DELETE, GID_FULL, GID_INCR, GID_RESTORE, GID_VERIFY, GID_PRUNE, GID_SCHED, GID_VIEWLOG, GID_IMPORT };
     struct Gadget *gad;
     g->busy = on;
     g->busywin = w;
@@ -1228,6 +1229,31 @@ out:
     FreeVec(j);
 }
 
+/* Import...: backups made elsewhere become a job in the list. */
+static void import_job(struct Gui *g)
+{
+    char *dir = (char *)AllocVec(AB_PATHLEN, MEMF_PUBLIC | MEMF_CLEAR), name[32], msg[400];
+    LONG rc;
+    if (!dir) return;
+    if (find_backup(g, g->win, dir, AB_PATHLEN)) {
+        name[0] = 0;
+        plat_quiet(TRUE);
+        rc = job_import(dir, name);
+        plat_quiet(FALSE);
+        if (rc == IMP_OK || rc == IMP_EXISTS) {
+            fill_jobs(g, name);
+            snprintf(msg, sizeof(msg), GS(rc == IMP_OK ? MSG_IMP_DONE : MSG_IMP_EXISTS), name);
+        } else if (rc == IMP_NONE) {
+            snprintf(msg, sizeof(msg), GS(MSG_FIND_NONE), dir);
+        } else {
+            ab_strlcpy(msg, GS(rc == IMP_ROOT ? MSG_IMP_ROOT : MSG_ERR_SAVE), sizeof(msg));
+        }
+        tell(g->win, msg);
+    }
+    FreeVec(dir);
+    drain(g->win);
+}
+
 static void delete_job(struct Gui *g)
 {
     char q[200];
@@ -1386,6 +1412,7 @@ static void handle(struct Gui *g, ULONG cls, UWORD code, struct Gadget *gad)
     case GID_FULL:    run_backup(g, BK_FULL); break;
     case GID_INCR:    run_backup(g, BK_INCR); break;
     case GID_RESTORE: restore(g); break;
+    case GID_IMPORT:  import_job(g); break;
     case GID_VERIFY:  run_verify(g, FALSE); break;
     case GID_PRUNE:   run_verify(g, TRUE); break;
     case GID_SCHED:   toggle_scheduler(g); break;
@@ -1404,8 +1431,8 @@ static BOOL build_main(struct Gui *g)
     UWORD pad = 4, bh, bw, iw, y, x0, lvw, lvh, i, logh;
     static const LONG row1[6] = { MSG_BTN_NEW, MSG_BTN_EDIT, MSG_BTN_DELETE, MSG_BTN_FULL, MSG_BTN_INCR, MSG_BTN_RESTORE };
     static const UWORD id1[6] = { GID_NEW, GID_EDIT, GID_DELETE, GID_FULL, GID_INCR, GID_RESTORE };
-    static const LONG row2[6] = { MSG_BTN_VERIFY, MSG_BTN_PRUNE, MSG_BTN_SCHED, MSG_BTN_VIEWLOG, MSG_BTN_ABOUT, MSG_BTN_STOP };
-    static const UWORD id2[6] = { GID_VERIFY, GID_PRUNE, GID_SCHED, GID_VIEWLOG, GID_ABOUT, GID_STOP };
+    static const LONG row2[7] = { MSG_BTN_VERIFY, MSG_BTN_PRUNE, MSG_BTN_SCHED, MSG_BTN_VIEWLOG, MSG_BTN_IMPORT, MSG_BTN_ABOUT, MSG_BTN_STOP };
+    static const UWORD id2[7] = { GID_VERIFY, GID_PRUNE, GID_SCHED, GID_VIEWLOG, GID_IMPORT, GID_ABOUT, GID_STOP };
 
     g->win_w = g->scr->Width < 640 ? g->scr->Width : 640;
     g->win_h = g->scr->Height < 400 ? g->scr->Height - 2 : 400;
@@ -1442,8 +1469,9 @@ static BOOL build_main(struct Gui *g)
         prev = mk(prev, &ng, BUTTON_KIND, GS(row1[i]), id1[i], PLACETEXT_IN, 0, 0, 0, 0);
     }
     y += bh + pad;
-    ng.ng_TopEdge = y;
-    for (i = 0; i < 6; i++) {
+    bw = (iw - pad * 8) / 7;
+    ng.ng_TopEdge = y; ng.ng_Width = bw;
+    for (i = 0; i < 7; i++) {
         ng.ng_LeftEdge = x0 + i * (bw + pad);
         prev = mk(prev, &ng, BUTTON_KIND, GS(row2[i]), id2[i], PLACETEXT_IN, GA_Disabled, id2[i] == GID_STOP, 0, 0);
         if (id2[i] == GID_STOP) g->g_stop = prev;

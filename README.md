@@ -114,6 +114,13 @@ use **Other backup...** in the restore window. On a fresh Workbench, set
 **Existing files** to overwrite if you want your own versions of the files
 the installation put there.
 
+**Import...** makes backups from another installation a job in the list,
+also when this one has jobs of its own: pick the disk or directory they
+are in. The backups stay where they are, and every button works on them as
+on your own. The settings saved with them are used, with the schedule off.
+If the name is taken the new job gets a number ("Work 2"). Note that a new
+backup with an imported job saves *this* machine's files into that set.
+
 **Scheduler** starts or stops the background scheduler. To start it at
 every boot, copy `WBStartup/AmiBackup-Scheduler.info` from the archive to
 `SYS:WBStartup`. It is a project icon: its **Default Tool** (Information
@@ -145,6 +152,7 @@ AmiBackup <job> RESTORE [BACKUP=<stamp>|DATE=<date>] [<path>...]
                 TO=<dir> | ORIGINAL  [OVERWRITE=NEVER|OLDER|ALWAYS] [CHECK]
 AmiBackup <job> VERIFY [BACKUP=<stamp>|DATE=<date>]
 AmiBackup <job> PRUNE
+AmiBackup FROM=<destination>/<job name> IMPORT
 AmiBackup JOBS | STOP
 AmiBackup SCHEDULER [CX_POPKEY=<hotkey>] [CX_POPUP]
 ```

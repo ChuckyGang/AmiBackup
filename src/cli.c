@@ -30,10 +30,10 @@
 
 #define TEMPLATE "JOB,FULL/S,INCREMENTAL=INCR/S,AUTO/S,LIST/S,CONTENTS/S,RESTORE/S,VERIFY/S,PRUNE/S," \
                  "BACKUP/K,DATE/K,TO/K,ORIGINAL/S,OVERWRITE/K,CHECK/S,FROM/K,JOBS/S,SCHEDULER/S,STOP/S," \
-                 "QUIET/S,VERBOSE/S,CX_POPKEY/K,CX_POPUP/S,FILES/M"
+                 "QUIET/S,VERBOSE/S,CX_POPKEY/K,CX_POPUP/S,IMPORT/S,FILES/M"
 enum { A_JOB, A_FULL, A_INCR, A_AUTO, A_LIST, A_CONTENTS, A_RESTORE, A_VERIFY, A_PRUNE,
        A_BACKUP, A_DATE, A_TO, A_ORIGINAL, A_OVERWRITE, A_CHECK, A_FROM, A_JOBS, A_SCHEDULER, A_STOP,
-       A_QUIET, A_VERBOSE, A_POPKEY, A_POPUP, A_FILES, A_COUNT };
+       A_QUIET, A_VERBOSE, A_POPKEY, A_POPUP, A_IMPORT, A_FILES, A_COUNT };
 
 static void outf(const char *fmt, ...)
 {
@@ -58,6 +58,7 @@ static void usage(void)
          "       AmiBackup JOBS | STOP\n"
          "       AmiBackup SCHEDULER [CX_POPKEY=<hotkey>] [CX_POPUP]   (a commodity: see Exchange)\n"
          "Instead of <job>: FROM=<destination>/<job name> (works without the job settings).\n"
+         "       AmiBackup FROM=<destination>/<job name> IMPORT   (make it a job here)\n"
          "Dates: 2026-12-18 or \"2026-12-18 14:30\".  Without arguments AmiBackup opens its window.\n");
 }
 
@@ -184,6 +185,21 @@ LONG cli_run(void)
     } else {
         usage();
         rc = RETURN_ERROR;
+        goto done;
+    }
+
+    if (args[A_IMPORT]) {
+        char name[32], full[AB_PATHLEN];
+        if (!args[A_FROM]) { outf("Say which backups: FROM=<destination>/<job name> IMPORT\n"); rc = RETURN_ERROR; goto done; }
+        if (plat_fullpath(jobdir, full, sizeof(full))) ab_strlcpy(jobdir, full, AB_PATHLEN);
+        rc = RETURN_ERROR;
+        switch (job_import(jobdir, name)) {
+        case IMP_OK:     outf("Imported as the job %s. Its schedule is off.\n", name); rc = RETURN_OK; break;
+        case IMP_EXISTS: outf("The job %s already uses these backups.\n", name); rc = RETURN_WARN; break;
+        case IMP_NONE:   outf("No backups in %s\n", jobdir); break;
+        case IMP_ROOT:   outf("These backups are in the root of a disk: move them into a directory to import them.\n"); break;
+        default:         outf("The job settings cannot be written.\n"); break;
+        }
         goto done;
     }
 

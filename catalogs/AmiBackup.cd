@@ -526,3 +526,15 @@ The clock says %s, but the last\nbackup of this job is from %s.\n\nThe clock is 
 ;
 MSG_CLOCK_GADGETS
 Back up anyway|Cancel
+;
+MSG_BTN_IMPORT
+Import...
+;
+MSG_IMP_DONE
+The backups are now in the job list as %s.\n\nTheir schedule is switched off here. Restore works at once.\nA new backup with this job saves THIS Amiga's files into\nthe same place: check the settings with Edit before that.
+;
+MSG_IMP_EXISTS
+These backups are already in the job list, as %s.
+;
+MSG_IMP_ROOT
+These backups are in the root of a disk. To import them,\nmove them into a directory. Restore can use them as they are.

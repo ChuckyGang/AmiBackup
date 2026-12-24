@@ -284,6 +284,35 @@ def t_selection():
     assert 'x.bak' in paths and 'huge.bin' in paths, paths
     assert 'y.bak' not in paths and 'pic.iff' not in paths
 
+def t_import():
+    # another installation's "Test", imported where a "Test" exists already
+    o = Env('import_other'); o.job(KeepFull=3, Schedule='Yes')
+    open(os.path.join(o.src, 'a'), 'w').write('other')
+    o.run('Test', 'FULL')
+    e = Env('import'); e.job()
+    open(os.path.join(e.src, 'a'), 'w').write('mine')
+    e.run('Test', 'FULL')
+    assert e.run('FROM=' + o.jobdir, 'IMPORT')[1].startswith('Imported as the job Test 2.')
+    new = open(os.path.join(e.jobs, 'Test 2.job')).read().splitlines()
+    for w in ('Name=Test 2', 'Destination=' + o.dest, 'Directory=Test', 'KeepFull=3', 'Schedule=No', 'Source=' + o.src):
+        assert w in new, (w, new)
+    for args in (['FROM=' + o.jobdir], ['FROM=' + e.jobdir]):         # both are jobs now
+        rc, out = e.run(*args, 'IMPORT')
+        assert rc == 5 and 'already' in out, out
+    to = os.path.join(e.root, 'out')
+    e.run('Test 2', 'RESTORE', 'TO=' + to)
+    assert open(os.path.join(to, 'a')).read() == 'other'
+    e.later(days=1)
+    e.run('Test 2', 'INCREMENTAL')                  # goes on in the same place
+    assert len(abformat.check_jobdir(o.jobdir)) == 2 and len(abformat.check_jobdir(e.jobdir)) == 1
+    assert os.listdir(o.dest) == ['Test'], os.listdir(o.dest)
+    # the saved settings are lost: sources come from the catalog
+    os.remove(os.path.join(o.jobdir, 'Job')); os.remove(os.path.join(e.jobs, 'Test 2.job'))
+    e.run('FROM=' + o.jobdir, 'IMPORT')
+    assert 'Source=' + o.src in open(os.path.join(e.jobs, 'Test 2.job')).read().splitlines()
+    assert e.run('FROM=' + e.src, 'IMPORT', ok=None)[0] == 10
+    assert e.run('IMPORT', ok=None)[0] == 10
+
 def t_clock():
     e = Env('clock'); e.job()
     open(os.path.join(e.src, 'a'), 'w').write('a')

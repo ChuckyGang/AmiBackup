@@ -88,6 +88,7 @@ typedef struct {
 typedef struct {
     char   name[32];
     char   dest[256];
+    char   dir[AB_NAMELEN];       /* Directory: at dest, "" = as name   */
     UWORD  nsrc;
     char   src[AB_MAXSRC][256];
     Rule  *rules;  UWORD nrules, maxrules;
@@ -117,13 +118,23 @@ BOOL  job_load_named(Job *j, const char *name);   /* from plat_jobdir() */
 BOOL  job_save_named(const Job *j);
 BOOL  job_delete_named(const char *name);
 void  job_path(const char *name, char *buf, ULONG size);
-void  job_dir(const Job *j, char *buf, ULONG size);     /* <dest>/<name> */
+void  job_dir(const Job *j, char *buf, ULONG size);     /* <dest>/<name>, or <dest>/<dir> */
 BOOL  job_add_rule(Job *j, const char *path, BOOL include);
 BOOL  job_remove_rule(Job *j, const char *path);
 LONG  job_find_rule(const Job *j, const char *path);
 BOOL  job_valid_name(const char *name);
 /* The job names in plat_jobdir(), sorted.  Returns the count. */
 LONG  job_list(char names[][32], LONG max);
+/* Make a job of this installation from the backups in a job directory
+ * (made elsewhere): the settings saved with them, or what the newest
+ * catalog tells.  The schedule is off; a name in use gets a number.
+ * name (32 bytes): the job, new or (IMP_EXISTS) already using them. */
+#define IMP_OK      0
+#define IMP_EXISTS  1
+#define IMP_NONE    2      /* no backups there                    */
+#define IMP_ROOT    3      /* they are in the root of the disk    */
+#define IMP_SAVE    4      /* the job settings cannot be written  */
+LONG  job_import(const char *jobdir, char *name);
 
 /* ======================================================================
  * select.c - what a job backs up

@@ -14,6 +14,7 @@ with two "volumes" A and B (AMIBACKUP_ROOTS):
   run 3  Stop during a restore, View log
   run 4  restore on an installation without jobs (disaster recovery)
   run 5  a wrong clock: the backup is only made after a question
+  run 6  import backups made elsewhere, with a job of that name here
 
 then checks the job file, the backups (independent format reader) and the
 restored files.
@@ -36,6 +37,7 @@ TREE_DONE = 406
 RS_FILES, RS_TO, RS_TOPICK, RS_RESTORE, RS_STOP, RS_CLOSE = 301, 303, 304, 307, 308, 309
 RS_OTHER, FIND_LIST, FIND_OPEN = 310, 311, 312
 PICK_PATH = 407
+MAIN_IMPORT = 18
 NAME_FIELD = 450
 
 def files_under(root):
@@ -158,6 +160,19 @@ def main():
     if os.listdir(jobs2):
         print('FAIL recovery made a job: %s' % os.listdir(jobs2)); fails += 1
 
+    # run 6: import the copy of Work next to the Work that is here
+    p6 = ['gadid %d' % MAIN_IMPORT, 'set %d %s' % (PICK_PATH, disk), 'gad OK'] + ['lvrow %d 1' % FIND_LIST,
+          'gadid %d' % FIND_OPEN, 'expect in the job list as Work 2'] + shot('import') + ['gad OK',
+          'expect Work 2'] + shot('imported') + ['gadid %d' % MAIN_RESTORE, 'expect Restore from Work 2',
+          'gadid %d' % RS_CLOSE, 'gadid %d' % MAIN_IMPORT, 'set %d %s' % (PICK_PATH, os.path.join(disk, 'AmiBackup', 'Work')),
+          'gad OK', 'expect already in the job list', 'gad OK', 'quit', '']
+    open(script, 'w').write('\n'.join(p6))
+    r = subprocess.run([GUI], env=env, capture_output=True, text=True, timeout=300)
+    if r.returncode != 0:
+        print('FAIL import run rc %d\n%s' % (r.returncode, r.stdout[-1500:])); fails += 1
+    if sorted(os.listdir(jobs)) != ['Work 2.job', 'Work.job']:
+        print('FAIL import jobs: %s' % os.listdir(jobs)); fails += 1
+
     # run 5: clock not set, and behind the last backup: asked, Cancel makes none
     for now, text in (('1978-01-01 00:01:00', 'clock is not set'), ('2026-01-02 03:00:00', 'but the last')):
         open(script, 'w').write('\n'.join(['gadid %d' % MAIN_INCR, 'expect ' + text] + shot('clock' + now[:4]) +
@@ -185,7 +200,7 @@ def main():
         print('FAIL restored %s, expected %s' % (sorted(got), sorted(expect))); fails += 1
 
     print('guitest: %s' % ('OK   tree: tick volume, untick dir, keep filtered file, second volume; '
-                           'full, incremental, restore tree, picker + new drawer, Stop, View log, recovery without a job, clock warning' if not fails else '%d failure(s)' % fails))
+                           'full, incremental, restore tree, picker + new drawer, Stop, View log, recovery without a job, clock warning, import' if not fails else '%d failure(s)' % fails))
     if not fails:
         shutil.rmtree(work)
     else:
