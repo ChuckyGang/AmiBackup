@@ -23,9 +23,10 @@ restore before you depend on it.
 
 ## Download
 
-**[Latest build (prototype)](https://github.com/ChuckyGang/AmiBackup/releases/tag/proto)**
+**[Latest build (prototype)](https://github.com/ChuckyGang/AmiBackup)**
 contains the Amiga program with its icon (LHA), a native Linux command line
-and the Linux window. Click **Assets** on that page to see the files.
+and the Linux window. Click **Releases** on that page, then
+**Assets**, to see the files.
 
 ## What it does
 
@@ -189,7 +190,7 @@ listed on Linux, but their files can only be restored on the Amiga.
 
 ## Building
 
-Needs the [Bartman/Abyss](https://github.com/BartmanAbyss/vscode-amiga-debug)
+Needs the Bartman/Abyss
 toolchain (the VS Code extension's `m68k-amiga-elf-gcc` and `elf2hunk`).
 
 ```
@@ -222,7 +223,7 @@ a user would take: tick and untick in the selection tree (including a file
 the filters skip), full, incremental, untick in the restore tree, restore,
 and a restore on an install without any job.
 
-The Amiga build itself was checked under [vamos](https://github.com/cnvogelg/amitools)
+The Amiga build itself was checked under vamos (amitools)
 (full, incremental, list, contents, verify, restore, and the format reader
 on what it wrote). That covers dos.library use, not real filesystems,
 XPK or the scheduler.
