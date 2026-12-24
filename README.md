@@ -16,9 +16,10 @@ date. It also prunes old backups by itself and can run on a schedule.
 AmigaOS 3.1 with a 68000 or better. There is a Linux build of the same
 code, used by the tests and handy for reading backups on a PC.
 
-**Experimental.** It has passed every test described below, but no real
-Amiga has run it yet. Keep your current backups too, and try a restore
-before you depend on it.
+**Experimental.** It has passed every test described below, and a whole
+Workbench (11000 files) backed up in an emulator was restored to a real
+Amiga and booted. That is still little use on real machines: keep your
+current backups too, and try a restore before you depend on it.
 
 ## Download
 
@@ -93,6 +94,10 @@ Copy `AmiBackup` and its icon anywhere, double-click it, press **New...**:
    open a directory. `[-]` means partly taken.
 3. Set filters, compression, the schedule and how many full sets to keep.
 4. **Save**, then **Full backup**.
+
+If the Amiga's clock is not set (before 2026) or is behind the job's last
+backup, AmiBackup asks before it makes the backup. Backups from the Shell
+and the scheduler are made anyway, with a warning in the log.
 
 **Restore...** lists the job's backups, newest first. **Files...** opens
 the same kind of tree on the backup's snapshot to choose what to restore

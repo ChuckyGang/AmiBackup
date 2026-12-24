@@ -403,7 +403,7 @@ LONG backup_run(const Job *j, LONG mode, Report *rep, BackupStats *st)
     BakList list;
     char *jobdir, *path, *tmp;
     PFile *lock = NULL, *log = NULL, *oldlog = rep ? rep->log : NULL;
-    ABDate now;
+    ABDate now, clock;
     LONG rc = RETURN_ERROR, i;
     BackupStats dummy;
     BOOL listed = FALSE;
@@ -473,6 +473,7 @@ LONG backup_run(const Job *j, LONG mode, Report *rep, BackupStats *st)
     }
 
     /* stamp: unique and later than every backup there is */
+    clock = now;
     if (list.n) {
         ABDate last;
         if (ab_parse_stamp(list.b[list.n - 1].stamp, &last) && ab_secs(&now) <= ab_secs(&last))
@@ -516,6 +517,17 @@ LONG backup_run(const Job *j, LONG mode, Report *rep, BackupStats *st)
         ab_datestr(&now, dt, sizeof(dt));
         rep_msg(rep, RL_INFO, "");
         rep_msg(rep, RL_INFO, "=== %s backup of %s, %s ===", b->full ? "Full" : "Incremental", j->name, dt);
+        i = repo_clock(&list, &clock);
+        if (i != CLK_OK) {
+            char lt[40];
+            ab_datestr(&clock, dt, sizeof(dt));
+            if (i == CLK_UNSET) {
+                rep_msg(rep, RL_WARN, "The clock is not set (it says %s): the date of this backup is wrong", dt);
+            } else {
+                ab_datestr(&list.b[list.n - 1].start, lt, sizeof(lt));
+                rep_msg(rep, RL_WARN, "The clock says %s, but the last backup is from %s: check the clock", dt, lt);
+            }
+        }
     }
 
     if (!vw_init(&b->vw, jobdir, st->stamp, st->type, b->hdr->setstamp, j->xpk, j->splitmb)) {

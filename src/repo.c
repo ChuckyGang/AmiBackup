@@ -180,6 +180,18 @@ LONG repo_search(const char *dir, LONG depth, char (*path)[FOUND_PATHLEN], LONG 
     return n;
 }
 
+LONG repo_clock(const BakList *l, const ABDate *now)
+{
+    LONG y, m, d;
+    ab_date_ymd(now, &y, &m, &d);
+    if (y < CLK_MINYEAR) return CLK_UNSET;
+    if (l->n) {
+        ULONG last = ab_secs(&l->b[l->n - 1].start), t = ab_secs(now);
+        if (t < last && last - t > 2UL * 3600) return CLK_BEHIND;
+    }
+    return CLK_OK;
+}
+
 LONG repo_find(const BakList *l, const ABDate *when)
 {
     LONG i;

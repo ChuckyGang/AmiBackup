@@ -284,6 +284,24 @@ def t_selection():
     assert 'x.bak' in paths and 'huge.bin' in paths, paths
     assert 'y.bak' not in paths and 'pic.iff' not in paths
 
+def t_clock():
+    e = Env('clock'); e.job()
+    open(os.path.join(e.src, 'a'), 'w').write('a')
+    e.now = '1978-01-01 00:00:55'
+    rc, out = e.run('Test', 'FULL')
+    assert rc == 5 and 'clock is not set' in out, out
+    e.now = '2026-12-10 03:00:00'                   # the clock was set: no complaint
+    rc, out = e.run('Test', 'FULL')
+    assert rc == 0 and 'arning' not in out, out
+    e.now = '2026-12-10 02:00:30'                   # summer time ended
+    rc, out = e.run('Test', 'INCREMENTAL')
+    assert rc == 0 and 'arning' not in out, out
+    e.now = '2026-12-08 03:00:00'
+    rc, out = e.run('Test', 'INCREMENTAL')
+    assert rc == 5 and 'check the clock' in out, out
+    baks = abformat.check_jobdir(e.jobdir)
+    assert len(baks) == 4, sorted(baks)
+
 def t_prune():
     e = Env('prune'); rng = random.Random(6)
     fill_tree(e.src, rng, 5)

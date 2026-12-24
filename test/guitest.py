@@ -13,6 +13,7 @@ with two "volumes" A and B (AMIBACKUP_ROOTS):
 
   run 3  Stop during a restore, View log
   run 4  restore on an installation without jobs (disaster recovery)
+  run 5  a wrong clock: the backup is only made after a question
 
 then checks the job file, the backups (independent format reader) and the
 restored files.
@@ -157,6 +158,14 @@ def main():
     if os.listdir(jobs2):
         print('FAIL recovery made a job: %s' % os.listdir(jobs2)); fails += 1
 
+    # run 5: clock not set, and behind the last backup: asked, Cancel makes none
+    for now, text in (('1978-01-01 00:01:00', 'clock is not set'), ('2026-01-02 03:00:00', 'but the last')):
+        open(script, 'w').write('\n'.join(['gadid %d' % MAIN_INCR, 'expect ' + text] + shot('clock' + now[:4]) +
+                                          ['gad Cancel', 'quit', '']))
+        r = subprocess.run([GUI], env=dict(env, AMIBACKUP_NOW=now), capture_output=True, text=True, timeout=300)
+        if r.returncode != 0:
+            print('FAIL clock run rc %d\n%s' % (r.returncode, r.stdout[-1500:])); fails += 1
+
     jobdir = os.path.join(dest, 'Work')
     try:
         baks = abformat.check_jobdir(jobdir)
@@ -176,7 +185,7 @@ def main():
         print('FAIL restored %s, expected %s' % (sorted(got), sorted(expect))); fails += 1
 
     print('guitest: %s' % ('OK   tree: tick volume, untick dir, keep filtered file, second volume; '
-                           'full, incremental, restore tree, picker + new drawer, Stop, View log, recovery without a job' if not fails else '%d failure(s)' % fails))
+                           'full, incremental, restore tree, picker + new drawer, Stop, View log, recovery without a job, clock warning' if not fails else '%d failure(s)' % fails))
     if not fails:
         shutil.rmtree(work)
     else:

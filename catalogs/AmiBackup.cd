@@ -517,3 +517,12 @@ Backups found
 ;
 MSG_BTN_OPENBAK
 Open
+;
+MSG_CLOCK_UNSET
+The clock is not set: it says %s.\n\nThe backup would get that wrong date, and scheduled\nbackups may not run when they should.\n\nBetter set the clock first.
+;
+MSG_CLOCK_BEHIND
+The clock says %s, but the last\nbackup of this job is from %s.\n\nThe clock is wrong now, or it was wrong then. The backup\nwould get a wrong date, and scheduled backups may not run\nwhen they should.
+;
+MSG_CLOCK_GADGETS
+Back up anyway|Cancel

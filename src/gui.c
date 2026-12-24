@@ -1133,6 +1133,36 @@ static void restore(struct Gui *g)
 /* ------------------------------------------------------------------ */
 /* main window actions                                                 */
 /* ------------------------------------------------------------------ */
+/* A clock that is clearly wrong: ask before making the backup. */
+static BOOL clock_ok(struct Gui *g, const Job *j)
+{
+    char *jobdir = (char *)AllocVec(AB_PATHLEN, MEMF_PUBLIC | MEMF_CLEAR);
+    char now_s[40], last_s[40], q[400];
+    BakList l;
+    ABDate now;
+    LONG c;
+    if (!jobdir) return TRUE;
+    memset(&l, 0, sizeof(l));
+    job_dir(j, jobdir, AB_PATHLEN);
+    plat_quiet(TRUE);
+    if (plat_exists(j->dest) && plat_exists(jobdir)) repo_list(jobdir, &l, FALSE);
+    plat_quiet(FALSE);
+    plat_now(&now);
+    c = repo_clock(&l, &now);
+    ab_datestr(&now, now_s, sizeof(now_s));
+    now_s[16] = 0;
+    if (c == CLK_UNSET) {
+        snprintf(q, sizeof(q), GS(MSG_CLOCK_UNSET), now_s);
+    } else if (c == CLK_BEHIND) {
+        ab_datestr(&l.b[l.n - 1].start, last_s, sizeof(last_s));
+        last_s[16] = 0;
+        snprintf(q, sizeof(q), GS(MSG_CLOCK_BEHIND), now_s, last_s);
+    }
+    repo_free(&l);
+    FreeVec(jobdir);
+    return c == CLK_OK || ask(g->win, q, GS(MSG_CLOCK_GADGETS));
+}
+
 static void run_backup(struct Gui *g, LONG mode)
 {
     Job *j;
@@ -1144,6 +1174,7 @@ static void run_backup(struct Gui *g, LONG mode)
     j = (Job *)AllocVec(sizeof(Job), MEMF_PUBLIC | MEMF_CLEAR);
     if (!j) return;
     if (!job_load_named(j, g->jobname[g->sel])) { tell(g->win, GS(MSG_ERR_LOADJOB)); FreeVec(j); return; }
+    if (!clock_ok(g, j)) { job_free(j); FreeVec(j); return; }
     grep_init(&gr, g);
     busy(g, g->win, TRUE);
     plat_quiet(TRUE);

@@ -347,6 +347,14 @@ BOOL  joblog_begin(const char *jobdir, Report *rep, const char *what);
 void  joblog_end(Report *rep, BOOL opened);
 /* Delete one set (the full backup with this stamp and its incrementals). */
 BOOL  repo_delete_set(const char *jobdir, const char *setstamp, Report *rep);
+/* Is the clock plausible?  CLK_UNSET: before CLK_MINYEAR, when this program
+ * did not exist (no clock, dead battery: 1978).  CLK_BEHIND: more than two
+ * hours before the newest backup (summer time is not worth a warning). */
+#define CLK_OK      0
+#define CLK_UNSET   1
+#define CLK_BEHIND  2
+#define CLK_MINYEAR 2026
+LONG  repo_clock(const BakList *l, const ABDate *now);
 /* The newest backup made at or before `when` (NULL = newest at all). */
 LONG  repo_find(const BakList *l, const ABDate *when);
 LONG  repo_find_stamp(const BakList *l, const char *stamp);
