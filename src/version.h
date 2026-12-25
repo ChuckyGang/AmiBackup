@@ -1,8 +1,8 @@
 #ifndef VERSION_H
 #define VERSION_H
 
-#define AMIBACKUP_VERNUM   "0.2"
-#define AMIBACKUP_VERDATE  "24.12.2026"      /* dd.mm.yyyy, update with VERNUM */
+#define AMIBACKUP_VERNUM   "0.3"
+#define AMIBACKUP_VERDATE  "25.12.2026"      /* dd.mm.yyyy, update with VERNUM */
 #define AMIBACKUP_VERSION  "V" AMIBACKUP_VERNUM
 #define AMIBACKUP_VERTITLE "AmiBackup " AMIBACKUP_VERSION
 /* AmigaOS "Version" command string; defined in main.c (kept alive there). */
