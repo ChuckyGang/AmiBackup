@@ -911,7 +911,7 @@ static BOOL restore_window(struct Gui *g, const char *jobname, char *fromdir)
     struct NewGadget ng;
     struct Window *w = NULL;
     static char *targetl[3], *owl[4];
-    char infotext[160];
+    char infotext[160], title[80];          /* Intuition keeps the title pointer: must outlive w */
     UWORD pad = 4, bh = g->fh + 4, rh = g->fh + 6, ww = 620, iw, x0, y, lvh, lbl;
     static const LONG rlabels[] = { MSG_RESTORE_TARGET, MSG_RESTORE_TO, MSG_RESTORE_OVERWRITE };
     LONG cur = -1, i;
@@ -999,11 +999,8 @@ static BOOL restore_window(struct Gui *g, const char *jobname, char *fromdir)
     }
     y += bh + pad;
     if (!prev) goto out;
-    {
-        char title[80];
-        snprintf(title, sizeof(title), GS(MSG_TITLE_RESTORE), j->name);
-        w = open_win(g, title, ww, (UWORD)(y + g->bor_b), gl);
-    }
+    snprintf(title, sizeof(title), GS(MSG_TITLE_RESTORE), j->name);
+    w = open_win(g, title, ww, (UWORD)(y + g->bor_b), gl);
     if (!w) goto out;
     cur = 0;
     tag_set(g_bak, w, GTLV_Selected, 0);
