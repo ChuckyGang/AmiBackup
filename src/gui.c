@@ -554,7 +554,7 @@ enum {
     EID_NAME = 200, EID_DEST, EID_DESTPICK, EID_SRCLIST, EID_SELECT,
     EID_PATTERN, EID_MAXKB, EID_XPK, EID_SPLIT, EID_CHECK,
     EID_SCHED, EID_TIME, EID_DAY0, EID_FULLEVERY = EID_DAY0 + 7, EID_FULLDAY, EID_KEEP, EID_CATCHUP,
-    EID_SAVE, EID_CANCEL, EID_BEFORE, EID_AFTER, EID_AFTERALWAYS, EID_PAGE
+    EID_SAVE, EID_CANCEL, EID_BEFORE, EID_AFTER, EID_AFTERALWAYS, EID_PAGE, EID_TITLEBAR
 };
 
 #define ED_LINES 48
@@ -564,7 +564,7 @@ enum {
 /* The settings, by kind.  Their values live in Ed, not in the gadgets: the
  * gadgets are made anew when the window is resized or the page changes. */
 enum { ES_NAME, ES_DEST, ES_SKIP, ES_MAXKB, ES_SPLIT, ES_TIME, ES_FULLEVERY, ES_KEEP, ES_BEFORE, ES_AFTER, ES_N };
-enum { EC_CHECK, EC_SCHED, EC_CATCHUP, EC_AFTERALWAYS, EC_DAY0, EC_N = EC_DAY0 + 7 };
+enum { EC_CHECK, EC_SCHED, EC_CATCHUP, EC_AFTERALWAYS, EC_TITLEBAR, EC_DAY0, EC_N = EC_DAY0 + 7 };
 enum { EY_XPK, EY_FULLDAY, EY_N };
 
 static const struct { UWORD id, max; LONG label; } ed_strs[ES_N] = {
@@ -575,7 +575,7 @@ static const struct { UWORD id, max; LONG label; } ed_strs[ES_N] = {
 };
 static const struct { UWORD id; LONG label; } ed_chks[EC_N] = {
     { EID_CHECK, MSG_ED_CHECK }, { EID_SCHED, MSG_ED_SCHED }, { EID_CATCHUP, MSG_ED_CATCHUP },
-    { EID_AFTERALWAYS, MSG_ED_AFTERALWAYS },
+    { EID_AFTERALWAYS, MSG_ED_AFTERALWAYS }, { EID_TITLEBAR, MSG_ED_TITLEBAR },
     { EID_DAY0, MSG_DAY_MON }, { EID_DAY0 + 1, MSG_DAY_TUE }, { EID_DAY0 + 2, MSG_DAY_WED }, { EID_DAY0 + 3, MSG_DAY_THU },
     { EID_DAY0 + 4, MSG_DAY_FRI }, { EID_DAY0 + 5, MSG_DAY_SAT }, { EID_DAY0 + 6, MSG_DAY_SUN }
 };
@@ -658,6 +658,7 @@ static void ed_load(Ed *e, const Job *j)
     e->chk[EC_SCHED] = j->sched;
     e->chk[EC_CATCHUP] = j->catchup;
     e->chk[EC_AFTERALWAYS] = j->afteralways;
+    e->chk[EC_TITLEBAR] = j->titlebar;
     for (i = 0; i < 7; i++) e->chk[EC_DAY0 + i] = (j->days & (1 << ((i + 1) % 7))) != 0;
     for (i = 0; i < e->nxpk; i++) if (!ab_stricmp(e->xpknames[i], j->xpk)) e->cyc[EY_XPK] = i + 1;
     e->cyc[EY_FULLDAY] = j->fullday < 0 ? 0 : j->fullday == 0 ? 7 : j->fullday;
@@ -738,6 +739,7 @@ static BOOL ed_read(Ed *e, Job *j, struct Window *w, char *err, ULONG errsize, U
     ab_strlcpy(j->after, e->str[ES_AFTER], sizeof(j->after));
     ab_trim(j->after);
     j->afteralways = e->chk[EC_AFTERALWAYS];
+    j->titlebar = e->chk[EC_TITLEBAR];
     *page = 0;
     if (!job_valid_name(j->name)) { ab_strlcpy(err, GS(MSG_ERR_NAME), errsize); return FALSE; }
     if (!j->dest[0]) { ab_strlcpy(err, GS(MSG_ERR_DEST), errsize); return FALSE; }
@@ -844,7 +846,9 @@ static WORD ed_sec_skip(Ed *e, WORD x, WORD y, WORD w)
 {
     y += e->fh + 2;
     ed_str(e, ES_SKIP, PLACETEXT_ABOVE, x, y, w);
-    return (WORD)(y + e->rh + e->pad);
+    y += e->rh + e->pad;
+    ed_chk(e, EC_TITLEBAR, x, y);
+    return (WORD)(y + e->ch + e->pad);
 }
 
 /* the job's scripts: %j job, %t type, %r result (docs/FORMAT.md 6) */
@@ -880,6 +884,7 @@ static void ed_colwidths(Ed *e, WORD *l, WORD *r)
     m = wmax(m, ed_tw(e, GS(MSG_ED_SCHED)) + ED_CBW + 10);
     m = wmax(m, ed_tw(e, GS(MSG_ED_CATCHUP)) + ED_CBW + 10);
     m = wmax(m, ed_tw(e, GS(MSG_ED_SKIP)));
+    m = wmax(m, ed_tw(e, GS(MSG_ED_TITLEBAR)) + ED_CBW + 10);
     *r = m;
 }
 

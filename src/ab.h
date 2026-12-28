@@ -85,6 +85,7 @@ struct Report {
     ULONG  warnings, errors;
     BOOL   quiet;               /* no RL_INFO on the console        */
     BOOL   verbose;             /* also RL_DEBUG                    */
+    BOOL   bar;                 /* also show it in the Workbench title bar */
     BOOL   stopped;             /* rep_aborted() said yes (job_run resets it) */
     Progress prog;
 };
@@ -146,6 +147,7 @@ typedef struct {
     BOOL   catchup;               /* CatchUp                            */
     char   before[256];           /* ScriptBefore: command line         */
     char   after[256];            /* ScriptAfter                        */
+    BOOL   titlebar;              /* TitleBar: a note in the Workbench title bar while it runs */
     BOOL   afteralways;           /* ScriptAfterAlways: also after a stopped or failed job */
 } Job;
 

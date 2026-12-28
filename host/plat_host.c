@@ -246,6 +246,16 @@ BOOL plat_fullpath(const char *path, char *buf, LONG size)
     return TRUE;
 }
 
+static void bar_log(const char *what, long v)     /* no title bar here: a file for the tests */
+{
+    const char *p = getenv("AMIBACKUP_BARLOG");
+    FILE *f = p ? fopen(p, "a") : NULL;
+    if (f) { fprintf(f, "%s %ld\n", what, v); fclose(f); }
+}
+void plat_bar_begin(void) { bar_log("begin", 0); }
+void plat_bar_show(LONG permille) { bar_log("show", (long)permille); }
+void plat_bar_end(void) { bar_log("end", 0); }
+
 BOOL plat_sysvolume(char *buf, LONG size)         /* for the tests */
 {
     const char *s = getenv("AMIBACKUP_SYS");

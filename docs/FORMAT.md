@@ -286,6 +286,7 @@ marked *(list)*.
 | `Days` | `Mon,Tue,Wed,Thu,Fri,Sat,Sun` | days the scheduler runs the job |
 | `Time` | `03:00` | time of day |
 | `CatchUp` | `Yes` | if the machine was off at that time, run at the next chance |
+| `TitleBar` | `No` | `Yes`: show "Backup 43%" in the Workbench title bar while the job runs |
 | `ScriptBefore` | `Execute S:Mount-Backup %j` | Shell command line run before the backup; a return code of 10 or more cancels it |
 | `ScriptAfter` | `Execute S:Backup-Done %j %r` | run after a backup that completed (OK or WARN) |
 | `ScriptAfterAlways` | `No` | `Yes`: run `ScriptAfter` also after a stopped or failed backup, or one the before script cancelled |

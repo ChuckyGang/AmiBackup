@@ -794,6 +794,20 @@ def t_scripts():
     j = open(os.path.join(e.jobs, 'Test.job')).read()
     assert 'ScriptBefore=no-such-command-here' in j
 
+def t_titlebar():
+    e = Env('titlebar'); fill_tree(e.src, random.Random(5), 10)
+    log = os.path.join(e.root, 'bar'); env = {'AMIBACKUP_BARLOG': log}
+    e.job(); e.run(e.name, 'FULL', env=env)
+    assert not os.path.exists(log)                          # only when asked for
+    e.job(TitleBar='Yes', ScriptAfter='exit 5')
+    for kind in ('FULL', 'INCREMENTAL'):
+        e.later(days=1); e.run(e.name, kind, env=env)
+        l = open(log).read().splitlines(); os.remove(log)
+        assert l[0] == 'begin 0' and l[-1] == 'end 0' and l.count('end 0') == 1 and any(x.startswith('show') for x in l), l
+    e.job(TitleBar='Yes', ScriptBefore='exit 10')           # cancelled: it goes away too
+    e.run(e.name, 'FULL', env=env, ok=(10,))
+    assert open(log).read().splitlines()[-1] == 'end 0'
+
 def t_scheduler_window():
     """the scheduler's window, through the host stand-in: Stop job, Pause/Resume, Kill"""
     e = Env('schedwin'); rng = random.Random(22)

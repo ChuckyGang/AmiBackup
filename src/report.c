@@ -57,7 +57,7 @@ static void show(Report *r, BOOL force)
 {
     Progress *p = &r->prog;
     ULONG now, w;
-    if (!r->progress) return;
+    if (!r->progress && !r->bar) return;
     now = ab_ticks();
     if (!force && now - p->tshow < SHOW_TICKS) return;
     p->tshow = now;
@@ -69,7 +69,8 @@ static void show(Report *r, BOOL force)
         p->bwin = p->bytes;
     }
     p->permille = permille(p);
-    r->progress(r, p);
+    if (r->bar) plat_bar_show(p->permille);
+    if (r->progress) r->progress(r, p);
 }
 
 void rep_begin(Report *r)

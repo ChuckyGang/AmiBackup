@@ -642,7 +642,7 @@ LONG backup_run(const Job *j, LONG mode, Report *rep, BackupStats *st)
     rep_begin(rep);
     if (!b->full) {
         rep_total(rep, nprev);
-    } else if (rep && rep->progress) {
+    } else if (rep && (rep->progress || rep->bar)) {
         for (i = 0; i < j->nsrc && !b->fatal; i++) {
             BOOL below;
             ab_strlcpy(b->root, j->src[i], sizeof(b->root));
@@ -859,6 +859,7 @@ LONG job_run(const Job *j, LONG mode, Report *rep, BackupStats *st)
     if (!st) st = &dummy;
     memset(st, 0, sizeof(*st));
     if (rep) rep->stopped = FALSE;
+    if (rep && j->titlebar) { rep->bar = TRUE; plat_bar_begin(); }
     if (j->before[0]) {
         LONG src;
         log = script_log(j, rep, &old);
@@ -883,5 +884,6 @@ LONG job_run(const Job *j, LONG mode, Report *rep, BackupStats *st)
         if (arc >= RETURN_ERROR && rc < RETURN_ERROR) rc = RETURN_ERROR;
         else if (arc >= RETURN_WARN && rc < RETURN_WARN) rc = RETURN_WARN;
     }
+    if (rep && rep->bar) { plat_bar_end(); rep->bar = FALSE; }
     return rc;
 }

@@ -202,13 +202,13 @@ def main():
         sn = 'ed_' + screen
         p7 = ['lvrow 1 0', 'gadid %d' % MAIN_EDIT] + shot(sn)
         if resize:
-            p7 += ['set %d 9' % ED_KEEP, 'gadid %d' % ED_CATCHUP, 'set %d after.script' % ED_AFTER,
+            p7 += ['set %d 9' % ED_KEEP, 'gadid %d' % ED_CATCHUP, 'gadid 229', 'set %d after.script' % ED_AFTER,
                    'size 1000 700'] + shot(sn + '_big') + ['size 300 100'] + shot(sn + '_small')
             for n in range(3):
                 p7 += ['gadid %d' % ED_PAGE] + shot(sn + '_page%d' % (n + 2))
             p7 += ['size 900 500'] + shot(sn + '_again')
         else:
-            p7 += ['gadid %d' % ED_PAGE] + shot(sn + '_page2') + ['gadid %d' % ED_PAGE, 'set %d 9' % ED_KEEP,
+            p7 += ['gadid %d' % ED_PAGE, 'gadid 229'] + shot(sn + '_page2') + ['gadid %d' % ED_PAGE, 'set %d 9' % ED_KEEP,
                    'gadid %d' % ED_CATCHUP] + shot(sn + '_page3') + ['gadid %d' % ED_PAGE,
                    'set %d after.script' % ED_AFTER] + shot(sn + '_page4')
         p7 += ['gadid %d' % ED_SAVE, 'quit', '']
@@ -217,7 +217,7 @@ def main():
                            capture_output=True, text=True, timeout=300)
         got = open(os.path.join(jobs7, 'Ed.job')).read().splitlines()
         missing = [x for x in ('Name=Ed', 'Destination=' + dest, 'Source=' + A, 'KeepFull=9', 'CatchUp=No',
-                               'ScriptAfter=after.script') if x not in got]
+                               'ScriptAfter=after.script', 'TitleBar=Yes') if x not in got]
         if r.returncode != 0 or missing:
             print('FAIL editor %s rc %d, missing %s in %s\n%s' % (screen, r.returncode, missing, got, r.stdout[-1500:])); fails += 1
 

@@ -115,6 +115,11 @@ BOOL  plat_daemon_running(void);
 BOOL  plat_daemon_stop(void);      /* ask a running scheduler to stop */
 BOOL  plat_start_daemon(void);     /* start "AmiBackup SCHEDULER" in the background */
 
+/* ---- the note in the Workbench title bar (src/barnote.c) -------------- */
+void  plat_bar_begin(void);
+void  plat_bar_show(LONG permille);    /* how far, -1 = not known */
+void  plat_bar_end(void);
+
 /* ---- job scripts ------------------------------------------------------- */
 /* Run a command line (a Shell command, e.g. "Execute S:Mount-Backup"),
  * its output into the file out; returns its return code, -1 if it could

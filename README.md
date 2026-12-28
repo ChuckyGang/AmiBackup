@@ -89,6 +89,10 @@ and the Linux window. Click **Releases** on that page, then
   with the running job, its progress and the next one, with **Pause**,
   **Stop job** and **Hide**; Exchange's Disable keeps new jobs from
   starting, Kill stops it.
+* **A quiet sign that a backup runs.** Tick **Show in Workbench title bar**
+  in a job and "Backup 43%" stands at the right end of the title bar while
+  it runs, also for scheduled backups and those from the Shell. It opens no
+  requester, does not become the active window and is gone afterwards.
 * **Scripts before and after a job.** Any Shell command line, e.g.
   `Execute S:Mount-Backup %j`. A before script that fails (return code 10
   or more) cancels the backup. The after script runs when the backup

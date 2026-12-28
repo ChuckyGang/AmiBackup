@@ -71,6 +71,7 @@ CHANGES
       Tells how much space compression saved, how each backup is packed,
       and what to install when XPK is missing.
       The log can be deleted from its window.
+      A job can show "Backup 43%" in the Workbench title bar while it runs.
  0.4  A progress bar for backup, restore and verify, with the number of
       files and MB written and skipped, and the speed.  The scheduler
       window has it too.  The log tells the time and average speed.

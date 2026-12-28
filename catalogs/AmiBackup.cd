@@ -650,3 +650,12 @@ The log of %s is deleted.
 MSG_ERR_DELLOG
 The log cannot be deleted (%s).\nA backup may be writing to it just now.
 ;
+MSG_ED_TITLEBAR
+Show in Workbench title bar
+;
+MSG_BAR_BUSY
+Backup...
+;
+MSG_BAR_PERCENT
+Backup %ld%%
+;
