@@ -1,7 +1,7 @@
 #ifndef VERSION_H
 #define VERSION_H
 
-#define AMIBACKUP_VERNUM   "0.4"
+#define AMIBACKUP_VERNUM   "0.5"
 #define AMIBACKUP_VERDATE  "28.12.2026"      /* dd.mm.yyyy, update with VERNUM */
 #define AMIBACKUP_VERSION  "V" AMIBACKUP_VERNUM
 #define AMIBACKUP_VERTITLE "AmiBackup " AMIBACKUP_VERSION

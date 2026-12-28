@@ -161,8 +161,12 @@ on your own. The settings saved with them are used, with the schedule off.
 If the name is taken the new job gets a number ("Work 2"). Note that a new
 backup with an imported job saves *this* machine's files into that set.
 
-**Scheduler** starts or stops the background scheduler. To start it at
-every boot, copy `WBStartup/AmiBackup-Scheduler.info` from the archive to
+**Scheduled backups only run while the scheduler is running.** Ticking "Run
+on a schedule" in a job is not enough: the scheduler has to be in
+`SYS:WBStartup` (or `S:User-Startup`), so that it starts at every boot.
+
+**Scheduler** in the main window starts or stops it by hand, until the next
+reset. To start it at every boot, copy `WBStartup/AmiBackup-Scheduler.info` from the archive to
 `SYS:WBStartup`. It is a project icon: its **Default Tool** (Information
 window) must say where AmiBackup is, `Work:Tools/AmiBackup` as shipped.
 Its tooltypes are `SCHEDULER`, `CX_POPKEY=ctrl alt b` and `(CX_POPUP=YES)`

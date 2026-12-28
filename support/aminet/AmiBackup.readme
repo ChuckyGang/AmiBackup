@@ -53,7 +53,8 @@ INSTALLATION
 
  Copy AmiBackup with its icon to any drawer and start it.
 
- For scheduled backups, also copy AmiBackup-Scheduler.info from the
+ SCHEDULED BACKUPS ONLY RUN WHILE THE SCHEDULER IS RUNNING, so it must be
+ started at every boot: copy AmiBackup-Scheduler.info from the
  WBStartup drawer of the archive to the WBStartup drawer of your system
  disk.  Then select it, choose Information in the Workbench menu, and set
  its Default Tool to where you put AmiBackup.
@@ -63,6 +64,13 @@ INSTALLATION
 
 CHANGES
 
+ 0.5  Restore can make an exact copy, also of the system disk: files that
+      are not in the backup are deleted, after a warning.
+      The log tells which files were deleted since the last backup.
+      Prune lets you choose which backups to delete.
+      Tells how much space compression saved, how each backup is packed,
+      and what to install when XPK is missing.
+      The log can be deleted from its window.
  0.4  A progress bar for backup, restore and verify, with the number of
       files and MB written and skipped, and the speed.  The scheduler
       window has it too.  The log tells the time and average speed.
