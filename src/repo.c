@@ -242,34 +242,97 @@ LONG repo_cleanup(const char *jobdir, Report *rep)
 }
 
 /* ---- deleting sets --------------------------------------------------- */
+/* One backup.  *gone: its catalog is deleted, so it does not exist any more. */
+static BOOL delete_backup(const char *jobdir, const BakInfo *b, const Names *n, BOOL *gone, Report *rep)
+{
+    char path[AB_PATHLEN], stamp[AB_STAMPLEN];
+    LONG k;
+    BOOL ok = TRUE;
+    repo_catpath(jobdir, b, path, sizeof(path));
+    *gone = plat_delete(path);                        /* catalog first: then it is gone */
+    if (!*gone) { rep_msg(rep, RL_ERROR, "Cannot delete %s", path); return FALSE; }
+    for (k = 0; k < n->count; k++) {
+        UBYTE t = stamp_name(n->n[k], "#", stamp);
+        if (t != b->type || strcmp(stamp, b->stamp)) continue;
+        ab_join(path, sizeof(path), jobdir, n->n[k]);
+        if (!plat_delete(path)) { rep_msg(rep, RL_WARN, "Cannot delete %s", path); ok = FALSE; }
+    }
+    return ok;
+}
+
 BOOL repo_delete_set(const char *jobdir, const char *setstamp, Report *rep)
 {
     BakList l;
     Names n;
-    LONG i, k;
-    BOOL ok = TRUE;
+    LONG i;
+    BOOL ok = TRUE, gone = TRUE;
     if (!repo_list(jobdir, &l, FALSE)) return FALSE;
     if (!scan_names(jobdir, &n)) { repo_free(&l); return FALSE; }
-    for (i = l.n - 1; i >= 0; i--) {                 /* newest first */
-        char path[AB_PATHLEN];
-        if (strcmp(l.b[i].setstamp, setstamp)) continue;
-        repo_catpath(jobdir, &l.b[i], path, sizeof(path));
-        if (!plat_delete(path)) {                     /* catalog first: then it is gone */
-            rep_msg(rep, RL_ERROR, "Cannot delete %s", path);
-            ok = FALSE;
-            continue;
-        }
-        for (k = 0; k < n.count; k++) {
-            char stamp[AB_STAMPLEN];
-            UBYTE t = stamp_name(n.n[k], "#", stamp);
-            if (t != l.b[i].type || strcmp(stamp, l.b[i].stamp)) continue;
-            ab_join(path, sizeof(path), jobdir, n.n[k]);
-            if (!plat_delete(path)) { rep_msg(rep, RL_WARN, "Cannot delete %s", path); ok = FALSE; }
-        }
-    }
+    for (i = l.n - 1; i >= 0 && gone; i--)           /* newest first; one that stays needs the older ones */
+        if (!strcmp(l.b[i].setstamp, setstamp) && !delete_backup(jobdir, &l.b[i], &n, &gone, rep)) ok = FALSE;
     names_free(&n);
     repo_free(&l);
     return ok;
+}
+
+void repo_mark(const BakList *l, UBYTE *mark, LONG i, BOOL on)
+{
+    LONG k;
+    for (k = 0; k < l->n; k++)                        /* the list is sorted by stamp */
+        if (!strcmp(l->b[k].setstamp, l->b[i].setstamp) && (on ? k >= i : k <= i)) mark[k] = on ? 1 : 0;
+}
+
+void repo_mark_old(const BakList *l, UBYTE *mark, LONG keep)
+{
+    LONG i, k, newer;
+    if (keep <= 0) return;
+    for (i = 0; i < l->n; i++) {
+        newer = 0;                                    /* sets newer than this one's */
+        for (k = 0; k < l->n; k++) {
+            LONG m;
+            if (strcmp(l->b[k].setstamp, l->b[i].setstamp) <= 0) continue;
+            for (m = 0; m < k; m++) if (!strcmp(l->b[m].setstamp, l->b[k].setstamp)) break;
+            if (m == k) newer++;
+        }
+        if (newer >= keep) mark[i] = 1;
+    }
+}
+
+LONG repo_delete_marked(const char *jobdir, const BakList *l, UBYTE *mark, Report *rep)
+{
+    char what[80], path[AB_PATHLEN];
+    char stuck[AB_STAMPLEN];
+    PFile *lock;
+    Names n;
+    LONG i, deleted = 0;
+    BOOL opened, gone;
+    ab_join(path, sizeof(path), jobdir, "Running");
+    lock = plat_lockfile(path);
+    if (!lock) {
+        rep_msg(rep, RL_ERROR, "Nothing was deleted: a backup is running, or the destination cannot be written");
+        return -1;
+    }
+    snprintf(what, sizeof(what), "Deleting chosen backups of %s", ab_basename(jobdir));
+    opened = joblog_begin(jobdir, rep, what);
+    for (i = 0; i < l->n; i++) if (mark[i]) repo_mark(l, mark, i, TRUE);
+    stuck[0] = 0;
+    if (scan_names(jobdir, &n)) {
+        for (i = l->n - 1; i >= 0; i--) {             /* newest first */
+            if (!mark[i] || !strcmp(l->b[i].setstamp, stuck)) continue;
+            if (rep_aborted(rep)) { rep_msg(rep, RL_ERROR, "Stopped"); break; }
+            rep_msg(rep, RL_INFO, "Deleting the %s backup %s", l->b[i].type == 'F' ? "full" : "incremental", l->b[i].stamp);
+            delete_backup(jobdir, &l->b[i], &n, &gone, rep);
+            if (gone) deleted++;
+            else ab_strlcpy(stuck, l->b[i].setstamp, sizeof(stuck));   /* it still needs the older ones */
+        }
+        names_free(&n);
+    } else {
+        rep_msg(rep, RL_ERROR, "Cannot read %s", jobdir);
+    }
+    rep_msg(rep, RL_INFO, "%ld backup(s) deleted", deleted);
+    joblog_end(rep, opened);
+    plat_unlockfile(lock, path);
+    return deleted;
 }
 
 static LONG do_prune(const char *jobdir, LONG keep, Report *rep)

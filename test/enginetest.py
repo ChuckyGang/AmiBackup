@@ -357,6 +357,36 @@ def t_prune():
     left = os.listdir(e.jobdir)
     assert not any(n.startswith('20261201') for n in left), left
 
+def t_prune_chosen():
+    e = Env('prunesel'); e.job(KeepFull=0)
+    snaps = {}
+    for i, k in enumerate(('FULL', 'INCREMENTAL', 'INCREMENTAL', 'INCREMENTAL', 'FULL', 'INCREMENTAL')):
+        write(os.path.join(e.src, 'f%d' % i), b'%d' % i)
+        e.run(e.name, k)
+        snaps['202612%02d-030000' % (i + 1)] = snapshot(e.src)
+        e.later(days=1)
+    def left(): return sorted(h['stamp'] for h, f in catalogs(e).values())
+    for bad in ('BACKUP=202612', 'BACKUP=20261209-030000', 'DATE=2026-12-03'):       # only a whole, existing name
+        assert e.run(e.name, 'PRUNE', bad, ok=None)[0] == 10
+    assert len(left()) == 6
+    # one takes those built on it, not the ones before it, nor another set
+    rc, out = e.run(e.name, 'PRUNE', 'BACKUP=20261203-030000')
+    assert rc == 0 and '2 backup(s) deleted' in out, out
+    want = ['20261201-030000', '20261202-030000', '20261205-030000', '20261206-030000']
+    assert left() == want, left()
+    for s in want: restore_cmp(e, 'BACKUP=' + s, expect=snaps[s], label=s)
+    assert '2 backup(s) deleted' in open(os.path.join(e.jobdir, 'AmiBackup.log')).read()
+    e.run(e.name, 'PRUNE', 'BACKUP=20261206-030000')         # the newest: the next incremental goes on from the one before
+    write(os.path.join(e.src, 'new'), b'n'); e.later(days=1)
+    e.run(e.name, 'INCREMENTAL'); restore_cmp(e, label='goes on')
+    e.run(e.name, 'PRUNE', 'BACKUP=20261201-030000')         # a full one: its whole set
+    assert len(left()) == 2 and left()[0] == '20261205-030000', left()
+    # not while a backup runs
+    import fcntl
+    with open(os.path.join(e.jobdir, 'Running'), 'w') as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        assert e.run(e.name, 'PRUNE', 'BACKUP=20261205-030000', ok=None)[0] == 10 and len(left()) == 2
+
 def t_joblog():
     e = Env('joblog'); rng = random.Random(16)
     fill_tree(e.src, rng, 5)

@@ -61,6 +61,9 @@ A **set** is one full backup and all incrementals that follow it until the
 next full backup. An entry in a catalog only ever points to a backup in
 the same set. So a set can be deleted as a whole without touching any
 other set: that is what pruning does ("keep the last N full backups").
+Within a set an entry only points to the same or an earlier backup, so the
+newest backups of a set can be deleted too, but never one without all
+later ones of its set.
 
 To restore the state at any backup, read that backup's catalog. Nothing
 has to be replayed: each catalog is a complete snapshot.

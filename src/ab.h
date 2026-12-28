@@ -401,6 +401,14 @@ BOOL  joblog_begin(const char *jobdir, Report *rep, const char *what);
 void  joblog_end(Report *rep, BOOL opened);
 /* Delete one set (the full backup with this stamp and its incrementals). */
 BOOL  repo_delete_set(const char *jobdir, const char *setstamp, Report *rep);
+/* Choosing backups to delete: mark[] has a byte for each backup of l.
+ * Marking one also marks those built on it (the later ones of its set);
+ * unmarking one also unmarks those it needs (the earlier ones).
+ * repo_mark_old marks the sets repo_prune would delete. */
+void  repo_mark(const BakList *l, UBYTE *mark, LONG i, BOOL on);
+void  repo_mark_old(const BakList *l, UBYTE *mark, LONG keep);
+/* Delete the marked ones.  Returns how many, -1 if a backup is running. */
+LONG  repo_delete_marked(const char *jobdir, const BakList *l, UBYTE *mark, Report *rep);
 /* Is the clock plausible?  CLK_UNSET: before CLK_MINYEAR, when this program
  * did not exist (no clock, dead battery: 1978).  CLK_BEHIND: more than two
  * hours before the newest backup (summer time is not worth a warning). */

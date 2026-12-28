@@ -60,7 +60,7 @@ enum {
 
 /* the restore window's gadgets (poll() needs RID_STOP) */
 enum { RID_BACKUPS = 300, RID_FILES, RID_TARGET, RID_TO, RID_TOPICK, RID_OVERWRITE, RID_CHECK, RID_RESTORE, RID_STOP, RID_CLOSE, RID_OTHER,
-       FID_LIST, FID_OPEN, FID_CANCEL };
+       FID_LIST, FID_OPEN, FID_CANCEL, PID_LIST, PID_OLD, PID_DELETE, PID_CLOSE };
 
 struct Line { struct Node node; char text[1]; };
 struct Rest;
@@ -90,8 +90,8 @@ struct Gui {
     char           pfile[AB_NAMELEN], ptext[200];     /* the file, and the text for busyinfo */
     UWORD          bar_y;
     BOOL           quit, busy, stop;
-    UWORD          ed_w, ed_h, rs_w, rs_h, lg_w, lg_h, fd_w, fd_h;    /* sizes of the job editor, restore, log and
-                                                             "Backups found" window once the user changed them, else 0 */
+    UWORD          ed_w, ed_h, rs_w, rs_h, lg_w, lg_h, fd_w, fd_h, pr_w, pr_h;    /* sizes of the job editor, restore, log,
+                                                             "Backups found" and prune window once the user changed them, else 0 */
     struct Rest   *rest;          /* the restore window while it is open */
     struct Window *busywin;
 };
@@ -1667,7 +1667,7 @@ static void run_backup(struct Gui *g, LONG mode)
     show_info(g);
 }
 
-static void run_verify(struct Gui *g, BOOL prune)
+static void run_verify(struct Gui *g)
 {
     Job *j;
     struct GRep gr;
@@ -1678,31 +1678,204 @@ static void run_verify(struct Gui *g, BOOL prune)
     if (!j) return;
     if (!job_load_named(j, g->jobname[g->sel])) { tell(g->win, GS(MSG_ERR_LOADJOB)); FreeVec(j); return; }
     job_dir(j, jobdir, sizeof(jobdir));
-    if (prune) {
-        char q[200];
-        if (!j->keepfull) { tell(g->win, GS(MSG_PRUNE_KEEPALL)); goto out; }
-        snprintf(q, sizeof(q), GS(MSG_ASK_PRUNE), (LONG)j->keepfull);
-        if (!ask(g->win, q, GS(MSG_ASK_YESNO))) goto out;
-    }
     grep_init(&gr, g);
     busy(g, g->win, TRUE);
     plat_quiet(TRUE);
-    if (prune) {
-        LONG n = repo_prune(jobdir, j->keepfull, &gr.r);
-        snprintf(msg, sizeof(msg), GS(MSG_PRUNED), n);
-        add_line(g, msg);
-    } else {
-        rc = restore_verify(jobdir, NULL, &gr.r);
-    }
+    rc = restore_verify(jobdir, NULL, &gr.r);
     plat_quiet(FALSE);
     busy(g, g->win, FALSE);
     xpk_close();
     snprintf(msg, sizeof(msg), GS(rc == RETURN_OK && !gr.r.errors ? MSG_DONE_OK : MSG_DONE_ERR), gr.r.warnings, gr.r.errors);
     set_status(g, msg);
     show_info(g);
-out:
     job_free(j);
     FreeVec(j);
+}
+
+/* ---- Prune...: choose backups to delete ------------------------------ */
+struct Prune {
+    BakList      l;
+    UBYTE       *mark;                    /* one for each of l.b */
+    struct Node *nodes;
+    char       (*text)[100];
+    struct List  list;                    /* row k is l.b[l.n - 1 - k] */
+    char         info[160];
+};
+
+static void prune_free(struct Prune *p)
+{
+    if (p->mark) FreeVec(p->mark);
+    if (p->nodes) FreeVec(p->nodes);
+    if (p->text) FreeVec(p->text);
+    repo_free(&p->l);
+    p->mark = NULL; p->nodes = NULL; p->text = NULL;
+    init_list(&p->list);
+}
+
+/* Read the backups; FALSE when there are none. */
+static BOOL prune_load(struct Prune *p, const char *jobdir)
+{
+    LONG k;
+    prune_free(p);
+    plat_quiet(TRUE);
+    if (!repo_list(jobdir, &p->l, TRUE)) memset(&p->l, 0, sizeof(p->l));
+    plat_quiet(FALSE);
+    if (!p->l.n) return FALSE;
+    p->mark = (UBYTE *)AllocVec((ULONG)p->l.n, MEMF_PUBLIC | MEMF_CLEAR);
+    p->nodes = (struct Node *)AllocVec(sizeof(struct Node) * (ULONG)p->l.n, MEMF_PUBLIC | MEMF_CLEAR);
+    p->text = AllocVec(100 * (ULONG)p->l.n, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!p->mark || !p->nodes || !p->text) { prune_free(p); return FALSE; }
+    for (k = 0; k < p->l.n; k++) { p->nodes[k].ln_Name = p->text[k]; AddTail(&p->list, &p->nodes[k]); }
+    return TRUE;
+}
+
+/* The rows' texts, and how much is marked (count, size text). */
+static LONG prune_texts(struct Prune *p, char *size, LONG sizelen)
+{
+    LONG k, n = 0;
+    ABQ sum = 0;
+    for (k = 0; k < p->l.n; k++) {
+        LONG i = p->l.n - 1 - k;
+        const BakInfo *b = &p->l.b[i];
+        char d[40], s[32];
+        ab_datestr(&b->start, d, sizeof(d));
+        d[16] = 0;
+        ab_sizestr((ABQ)b->kb * 1024, s, sizeof(s));
+        snprintf(p->text[k], 100, "[%c] %s  %-11s %7lu %s %10s", p->mark[i] ? 'x' : ' ', d,
+                 b->type == 'F' ? GS(MSG_FULL) : GS(MSG_INCREMENTAL), b->files, GS(MSG_FILES), s);
+        if (p->mark[i]) { n++; sum += (ABQ)b->kb * 1024; }
+    }
+    ab_sizestr(sum, size, sizelen);
+    if (n) snprintf(p->info, sizeof(p->info), GS(MSG_PRUNE_MARKED), n, p->l.n, size);
+    else ab_strlcpy(p->info, GS(MSG_PRUNE_HINT), sizeof(p->info));
+    return n;
+}
+
+static void prune_window(struct Gui *g)
+{
+    static const LONG btns[] = { MSG_BTN_MARKOLD, MSG_BTN_DELMARKED, MSG_BTN_CLOSE };
+    Job *j = (Job *)AllocVec(sizeof(Job), MEMF_PUBLIC | MEMF_CLEAR);
+    struct Prune *p = (struct Prune *)AllocVec(sizeof(struct Prune), MEMF_PUBLIC | MEMF_CLEAR);
+    char *jobdir = (char *)AllocVec(AB_PATHLEN, MEMF_PUBLIC | MEMF_CLEAR);
+    struct Gadget *gl = NULL, *list = NULL, *info = NULL, *old = NULL, *del = NULL, *clo = NULL;
+    struct Window *w = NULL;
+    char title[80], size[32];                 /* title: must outlive w */
+    WORD pad = 4, bh = g->fh + 4, lw = 0, lh = 0, ww, wh, bw = labelw(g, btns, 3) + g->cw;
+    LONG n;
+    BOOL done = FALSE;
+
+    if (!j || !p || !jobdir) goto out;
+    init_list(&p->list);
+    if (g->sel < 0 || g->sel >= g->njobs) { set_status(g, GS(MSG_STATUS_PICKJOB)); goto out; }
+    if (!job_load_named(j, g->jobname[g->sel])) { tell(g->win, GS(MSG_ERR_LOADJOB)); goto out; }
+    job_dir(j, jobdir, AB_PATHLEN);
+    if (!prune_load(p, jobdir)) { set_status(g, GS(MSG_INFO_NONE)); goto out; }
+    prune_texts(p, size, sizeof(size));
+
+    snprintf(title, sizeof(title), GS(MSG_TITLE_PRUNE), j->name);
+    ww = (WORD)(wmax(wmax(3 * bw + 4 * pad, 66 * g->cw), 560) + g->bor_l + g->bor_r);
+    wh = (WORD)(g->bor_t + wmax(g->bor_b, 10) + 4 * pad + g->fh + 2 + 10 * (g->fh + 1) + 4 + 2 * bh);
+    if (g->pr_w) { ww = g->pr_w; wh = g->pr_h; }
+    w = open_win_size(g, title, ww, wh);
+    if (!w) goto out;
+    set_limits(w, (WORD)(3 * bw + 4 * pad), (WORD)(4 * pad + g->fh + 2 + 3 * (g->fh + 1) + 4 + 2 * bh));
+    while (!done) {
+        struct IntuiMessage *m;
+        if (w->Width != lw || w->Height != lh) {          /* new, or resized */
+            struct Gadget *ngl = NULL, *q, *nlist, *ninfo, *nold, *ndel, *nclo;
+            struct NewGadget ng;
+            WORD x = (WORD)(w->BorderLeft + pad), y = (WORD)(w->BorderTop + pad + g->fh + 2), cw, h;
+            lw = w->Width; lh = w->Height;
+            cw = (WORD)(lw - w->BorderLeft - w->BorderRight - 2 * pad);
+            h = (WORD)(lh - y - w->BorderBottom - 3 * pad - 2 * bh);
+            q = CreateContext(&ngl);
+            memset(&ng, 0, sizeof(ng));
+            ng.ng_VisualInfo = g->vi;
+            ng.ng_TextAttr = g->font;
+            q = nlist = mkat(q, &ng, LISTVIEW_KIND, GS(MSG_PRUNE_LIST), PID_LIST, PLACETEXT_ABOVE, x, y, cw, h, GTLV_Labels, (IPTR)&p->list, 0, 0);
+            y += h + pad;
+            q = ninfo = mkat(q, &ng, TEXT_KIND, NULL, 0, 0, x, y, cw, bh, GTTX_Text, (IPTR)p->info, GTTX_Border, TRUE);
+            y += bh + pad;
+            q = nold = mkat(q, &ng, BUTTON_KIND, GS(MSG_BTN_MARKOLD), PID_OLD, PLACETEXT_IN, x, y, bw, bh, GA_Disabled, !j->keepfull, 0, 0);
+            q = ndel = mkat(q, &ng, BUTTON_KIND, GS(MSG_BTN_DELMARKED), PID_DELETE, PLACETEXT_IN, x + bw + pad, y, bw, bh, 0, 0, 0, 0);
+            q = nclo = mkat(q, &ng, BUTTON_KIND, GS(MSG_BTN_CLOSE), PID_CLOSE, PLACETEXT_IN, x + cw - bw, y, bw, bh, 0, 0, 0, 0);
+            if (!q) {                                     /* out of memory */
+                if (ngl) FreeGadgets(ngl);
+                if (!gl) break;
+            } else {
+                if (swap_gads(w, gl, ngl, 0) & SEEN_CLOSE) done = TRUE;
+                gl = ngl;
+                list = nlist; info = ninfo; old = nold; del = ndel; clo = nclo;
+                if (done) break;
+            }
+        }
+        WaitPort(w->UserPort);
+        while (!done && (m = GT_GetIMsg(w->UserPort)) != NULL) {
+            ULONG cls = m->Class, top = 0;
+            UWORD code = m->Code, id;
+            struct Gadget *gad = (struct Gadget *)m->IAddress;
+            struct TagItem t[3];
+            const char *note = NULL;
+            char msg[200];
+            GT_ReplyIMsg(m);
+            if (cls == IDCMP_CLOSEWINDOW) { done = TRUE; break; }
+            if (cls == IDCMP_REFRESHWINDOW) { GT_BeginRefresh(w); GT_EndRefresh(w, TRUE); continue; }
+            if (cls == IDCMP_NEWSIZE) { g->pr_w = w->Width; g->pr_h = w->Height; break; }
+            if (cls != IDCMP_GADGETUP) continue;
+            id = gad->GadgetID;
+            if (id == PID_CLOSE) { done = TRUE; break; }
+            if (id != PID_LIST && id != PID_OLD && id != PID_DELETE) continue;
+
+            if (id == PID_DELETE) {
+                char q[300];
+                n = prune_texts(p, size, sizeof(size));
+                if (!n) continue;
+                snprintf(q, sizeof(q), GS(n == p->l.n ? MSG_ASK_DELBAK_ALL : MSG_ASK_DELBAK), n, size);
+                if (ask(w, q, GS(MSG_ASK_DELBAK_GADGETS)) != 1) continue;
+            }
+            t[0].ti_Tag = GTLV_Top; t[0].ti_Data = (IPTR)&top; t[1].ti_Tag = TAG_DONE; t[1].ti_Data = 0;
+            GT_GetGadgetAttrsA(list, w, NULL, t);
+            tag_set(list, w, GTLV_Labels, (IPTR)~0UL);    /* hands off while the rows change */
+            if (id == PID_LIST) {
+                LONG i = p->l.n - 1 - (LONG)code;
+                if (i >= 0 && i < p->l.n) repo_mark(&p->l, p->mark, i, !p->mark[i]);
+            } else if (id == PID_OLD) {
+                repo_mark_old(&p->l, p->mark, j->keepfull);
+                for (n = 0; n < p->l.n && !p->mark[n]; n++) ;
+                if (n == p->l.n) { snprintf(msg, sizeof(msg), GS(MSG_PRUNE_NOOLD), (LONG)j->keepfull); note = msg; }
+            } else {
+                struct GRep gr;
+                grep_init(&gr, g);
+                g->busygads[1] = old; g->busygads[2] = del; g->busygads[3] = clo;
+                busy(g, w, TRUE);
+                plat_quiet(TRUE);
+                n = repo_delete_marked(jobdir, &p->l, p->mark, &gr.r);
+                plat_quiet(FALSE);
+                busy(g, w, FALSE);
+                memset(g->busygads, 0, sizeof(g->busygads));
+                if (!j->keepfull) disable(old, w, TRUE);
+                snprintf(msg, sizeof(msg), GS(MSG_PRUNE_DONE), n > 0 ? n : 0);
+                note = gr.r.errors || gr.r.warnings ? GS(MSG_PRUNE_FAILED) : msg;
+                set_status(g, note);
+                if (g->quit || !prune_load(p, jobdir)) { done = TRUE; break; }     /* nothing left */
+            }
+            prune_texts(p, size, sizeof(size));
+            if (note) ab_strlcpy(p->info, note, sizeof(p->info));
+            t[0].ti_Tag = GTLV_Labels; t[0].ti_Data = (IPTR)&p->list;
+            t[1].ti_Tag = GTLV_Top; t[1].ti_Data = top < (ULONG)p->l.n ? top : 0;
+            t[2].ti_Tag = TAG_DONE; t[2].ti_Data = 0;
+            GT_SetGadgetAttrsA(list, w, NULL, t);
+            tag_set(info, w, GTTX_Text, (IPTR)p->info);
+        }
+    }
+out:
+    if (w) CloseWindow(w);
+    if (gl) FreeGadgets(gl);
+    if (p) { prune_free(p); FreeVec(p); }
+    if (j) { job_free(j); FreeVec(j); }
+    if (jobdir) FreeVec(jobdir);
+    drain(g->win);
+    if (w) show_info(g);
 }
 
 /* Import...: backups made elsewhere become a job in the list. */
@@ -1927,8 +2100,8 @@ static void handle(struct Gui *g, ULONG cls, UWORD code, struct Gadget *gad)
     case GID_INCR:    run_backup(g, BK_INCR); break;
     case GID_RESTORE: restore(g); break;
     case GID_IMPORT:  import_job(g); break;
-    case GID_VERIFY:  run_verify(g, FALSE); break;
-    case GID_PRUNE:   run_verify(g, TRUE); break;
+    case GID_VERIFY:  run_verify(g); break;
+    case GID_PRUNE:   prune_window(g); break;
     case GID_SCHED:   toggle_scheduler(g); break;
     case GID_ABOUT:   about(g); break;
     case GID_VIEWLOG: if (g->sel >= 0 && g->sel < g->njobs) { char n[32]; ab_strlcpy(n, g->jobname[g->sel], sizeof(n)); log_window(g, n); } break;

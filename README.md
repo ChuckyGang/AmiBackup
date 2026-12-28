@@ -75,7 +75,10 @@ and the Linux window. Click **Releases** on that page, then
   handler can take.
 * **Pruning by backup set.** A full backup and the incrementals built on
   it form a set. "Keep 4 full sets" deletes older sets, whole ones only,
-  after the next successful full backup.
+  after the next successful full backup. **Prune...** shows all backups of
+  a job to tick the ones to delete. Ticking one also ticks those built on
+  it (the later ones of its set), since they cannot be restored without it.
+  **Mark old sets** ticks what the "Keep" rule would delete.
 * **Scheduler.** It runs each scheduled job at its time on the chosen
   days. It decides by itself whether the run is full or incremental (a
   full one every N days, or on a set weekday). It catches up after the
@@ -186,7 +189,7 @@ AmiBackup <job> CONTENTS [BACKUP=<stamp>|DATE=<date>] [<path or pattern>]
 AmiBackup <job> RESTORE [BACKUP=<stamp>|DATE=<date>] [<path>...]
                 TO=<dir> | ORIGINAL  [OVERWRITE=NEVER|OLDER|ALWAYS | EXACT [FORCE]] [CHECK]
 AmiBackup <job> VERIFY [BACKUP=<stamp>|DATE=<date>]
-AmiBackup <job> PRUNE
+AmiBackup <job> PRUNE [BACKUP=<stamp>]
 AmiBackup FROM=<destination>/<job name> IMPORT
 AmiBackup JOBS | STOP
 AmiBackup SCHEDULER [CX_POPKEY=<hotkey>] [CX_POPUP]
@@ -198,6 +201,10 @@ picks the newest backup made by then.
 
 `EXACT` is the exact copy described above. Without `FORCE` it only lists
 what it would delete.
+
+`PRUNE` deletes the sets the job's "Keep" rule does not keep. With
+`BACKUP=` and a whole name from `LIST` it deletes that backup and those
+built on it, without asking.
 
 **Disaster recovery** in the Shell: after a reinstall the job settings are
 gone, so point AmiBackup at the job directory instead of using a job name:

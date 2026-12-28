@@ -20,6 +20,7 @@ with two "volumes" A and B (AMIBACKUP_ROOTS):
   run 8  the main, restore and log windows resized, also while a backup and
          a restore run, and on small screens
   run 10 an exact restore: Cancel at the warning changes nothing, then for real
+  run 11 Prune...: tick backups, those built on them follow; Mark old sets
   run 9  the selection tree, the directory picker and "Backups found"
          resized, also on small screens
 
@@ -299,6 +300,35 @@ def main():
             r = subprocess.run([GUI], env=dict(env10, AMIBACKUP_GUI_SIZE=screen), capture_output=True, text=True, timeout=300)
             if r.returncode != 0 or sorted(os.listdir(S)) != left:
                 print('FAIL exact %s %s rc %d, left %s\n%s' % (screen, answer, r.returncode, os.listdir(S), r.stdout[-1500:])); fails += 1
+
+    # run 11: Prune...: F I I F I made with the command line
+    P, dest11, jobs11 = (os.path.join(work, n) for n in ('P', 'dest11', 'jobs11'))
+    for d in (P, jobs11): os.makedirs(d)
+    open(os.path.join(P, 'one'), 'w').write('one')
+    open(os.path.join(jobs11, 'Pr.job'), 'w').write('Name=Pr\nDestination=%s\nSource=%s\nKeepFull=0\n' % (dest11, P))
+    env11 = dict(env, AMIBACKUP_JOBS=jobs11)
+    for n, k in enumerate(('FULL', 'INCREMENTAL', 'INCREMENTAL', 'FULL', 'INCREMENTAL')):
+        subprocess.run([os.path.join(HERE, '..', 'host', 'amibackup'), 'Pr', k], capture_output=True,
+                       env=dict(env11, AMIBACKUP_NOW='2026-12-%02d 03:00:00' % (n + 1)))
+    open(os.path.join(jobs11, 'Pr.job'), 'a').write('KeepFull=1\n')
+    def stamps():
+        d = os.path.join(dest11, 'Pr')
+        return sorted(f[6:8] for f in os.listdir(d) if f.endswith('.cat'))
+    PRUNE, PLIST, POLD, PDEL, PCLOSE = 9, 314, 315, 316, 317
+    for screen, steps, left in (
+        # rows: 05 I, 04 F, 03 I, 02 I, 01 F.  Tick 01 (takes 02, 03), untick 02 (frees 01), Cancel
+        ('1024x768', ['lvrow %d 4' % PLIST, 'expect [x] 2026-12-03', 'expect [x] 2026-12-01', 'expect [ ] 2026-12-04', 'lvrow %d 3' % PLIST,
+                      'expect [x] 2026-12-03', 'expect [ ] 2026-12-02', 'expect [ ] 2026-12-01'] + shot('prune') +
+                     ['size 1000 700'] + shot('prune_big') + ['size 200 100'] + shot('prune_small') + ['size 700 300',
+                      'gadid %d' % PDEL, 'expect Delete 1 backup'] + shot('prune_ask') + ['gad Cancel'], ['01', '02', '03', '04', '05']),
+        ('640x200', ['lvrow %d 2' % PLIST] + shot('prune_640') + ['gadid %d' % PDEL, 'gad Delete', 'expect [ ] 2026-12-02'], ['01', '02', '04', '05']),
+        ('640x256', ['gadid %d' % POLD, 'expect [x] 2026-12-01', 'expect [ ] 2026-12-04', 'gadid %d' % PDEL, 'gad Delete'], ['04', '05']),
+        ('640x256', ['lvrow %d 1' % PLIST, 'gadid %d' % PDEL, 'expect Nothing will be left', 'gad Delete'], [])):
+        p11 = ['gadid %d' % PRUNE] + steps + (['gadid %d' % PCLOSE] if left else []) + ['quit', '']
+        open(script, 'w').write('\n'.join(p11))
+        r = subprocess.run([GUI], env=dict(env11, AMIBACKUP_GUI_SIZE=screen), capture_output=True, text=True, timeout=300)
+        if r.returncode != 0 or stamps() != left:
+            print('FAIL prune %s rc %d, left %s, expected %s\n%s%s' % (screen, r.returncode, stamps(), left, r.stdout[-1500:], r.stderr[-1500:])); fails += 1
 
     jobdir = os.path.join(dest, 'Work')
     try:

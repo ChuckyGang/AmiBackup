@@ -63,7 +63,7 @@ MSG_BTN_VERIFY
 Verify
 ;
 MSG_BTN_PRUNE
-Prune
+Prune...
 ;
 MSG_BTN_SCHED
 Scheduler
@@ -592,4 +592,40 @@ MSG_DONE_SAVED
 ;
 MSG_RESTORE_NOTPACKED
 not packed
+;
+MSG_TITLE_PRUNE
+Delete backups of %s
+;
+MSG_PRUNE_LIST
+Click the backups to delete (newest first)
+;
+MSG_PRUNE_HINT
+A backup takes those that build on it along.
+;
+MSG_PRUNE_MARKED
+%ld of %ld backups marked, %s
+;
+MSG_BTN_MARKOLD
+Mark old sets
+;
+MSG_BTN_DELMARKED
+Delete marked...
+;
+MSG_ASK_DELBAK
+Delete %ld backup(s), %s?\nThis cannot be undone.
+;
+MSG_ASK_DELBAK_ALL
+Delete ALL %ld backups of this job, %s?\n\nNothing will be left to restore from!\nThis cannot be undone.
+;
+MSG_ASK_DELBAK_GADGETS
+Delete|Cancel
+;
+MSG_PRUNE_DONE
+%ld backup(s) deleted.
+;
+MSG_PRUNE_NOOLD
+No set is older than the %ld to keep.
+;
+MSG_PRUNE_FAILED
+Not everything could be deleted - see the log.
 ;

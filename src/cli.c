@@ -7,7 +7,7 @@
  *   AmiBackup <job> RESTORE  [BACKUP=|DATE=] [<path>...] TO=<dir>|ORIGINAL [OVERWRITE=NEVER|OLDER|ALWAYS] [CHECK]
  *   AmiBackup <job> RESTORE  ... EXACT [FORCE]        also delete what is not in the backup
  *   AmiBackup <job> VERIFY   [BACKUP=|DATE=]
- *   AmiBackup <job> PRUNE
+ *   AmiBackup <job> PRUNE    [BACKUP=<stamp>]         old sets, or this backup and those built on it
  *   AmiBackup JOBS                                   the jobs on this machine
  *   AmiBackup SCHEDULER                              run the scheduler (Ctrl-C stops it)
  *   AmiBackup STOP                                   stop a running scheduler
@@ -57,7 +57,7 @@ static void usage(void)
          "                 EXACT: an exact copy, DELETES what is not in the backup.\n"
          "                 Only lists it unless FORCE is given too\n"
          "       AmiBackup <job> VERIFY [BACKUP=<stamp>|DATE=<date>]\n"
-         "       AmiBackup <job> PRUNE\n"
+         "       AmiBackup <job> PRUNE [BACKUP=<stamp>]   (that backup and those built on it)\n"
          "       AmiBackup JOBS | STOP\n"
          "       AmiBackup SCHEDULER [CX_POPKEY=<hotkey>] [CX_POPUP]   (a commodity: see Exchange)\n"
          "Instead of <job>: FROM=<destination>/<job name> (works without the job settings).\n"
@@ -217,6 +217,22 @@ LONG cli_run(void)
     } else if (args[A_VERIFY]) {
         if (!pick(jobdir, (const char *)args[A_BACKUP], (const char *)args[A_DATE], stamp, &rep)) rc = RETURN_ERROR;
         else rc = restore_verify(jobdir, stamp, &rep);
+    } else if (args[A_PRUNE] && args[A_DATE]) {
+        outf("PRUNE takes BACKUP=<stamp>, not DATE=.\n");
+        rc = RETURN_ERROR;
+    } else if (args[A_PRUNE] && args[A_BACKUP]) {
+        const char *bk = (const char *)args[A_BACKUP];
+        BakList l;
+        UBYTE *mark;
+        LONG i, n = -1;
+        if (!repo_list(jobdir, &l, FALSE)) { rep_msg(&rep, RL_ERROR, "Cannot read %s", jobdir); rc = RETURN_ERROR; goto done; }
+        i = repo_find_stamp(&l, bk);
+        mark = (UBYTE *)mem_alloc((ULONG)l.n + 1);
+        if (i < 0 || strcmp(l.b[i].stamp, bk)) outf("There is no backup %s: give the whole name that LIST shows.\n", bk);
+        else if (mark) { repo_mark(&l, mark, i, TRUE); n = repo_delete_marked(jobdir, &l, mark, &rep); }
+        if (n <= 0 || rep.errors) rc = RETURN_ERROR;
+        if (mark) mem_free(mark);
+        repo_free(&l);
     } else if (args[A_PRUNE]) {
         if (!job->keepfull) outf("KeepFull is 0 for this job: everything is kept.\n");
         else outf("%ld set(s) deleted.\n", repo_prune(jobdir, job->keepfull, &rep));
