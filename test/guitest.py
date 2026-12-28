@@ -15,6 +15,12 @@ with two "volumes" A and B (AMIBACKUP_ROOTS):
   run 4  restore on an installation without jobs (disaster recovery)
   run 5  a wrong clock: the backup is only made after a question
   run 6  import backups made elsewhere, with a job of that name here
+  run 7  the job editor resized, and on a small screen: settings typed
+         before a resize or on another page are saved
+  run 8  the main, restore and log windows resized, also while a backup and
+         a restore run, and on small screens
+  run 9  the selection tree, the directory picker and "Backups found"
+         resized, also on small screens
 
 then checks the job file, the backups (independent format reader) and the
 restored files.
@@ -32,7 +38,7 @@ GUI = os.path.join(HERE, '..', 'host', 'amibackup-gui')
 LEFT, RIGHT, UP, DOWN = 257, 258, 261, 262
 SPACE = 'key 32'
 MAIN_EDIT, MAIN_FULL, MAIN_INCR, MAIN_RESTORE = 3, 5, 6, 7
-ED_SELECT, ED_KEEP, ED_SAVE = 204, 221, 223
+ED_SELECT, ED_KEEP, ED_CATCHUP, ED_SAVE, ED_AFTER, ED_PAGE = 204, 221, 222, 223, 226, 228
 TREE_DONE = 406
 RS_FILES, RS_TO, RS_TOPICK, RS_RESTORE, RS_STOP, RS_CLOSE = 301, 303, 304, 307, 308, 309
 RS_OTHER, FIND_LIST, FIND_OPEN = 310, 311, 312
@@ -181,6 +187,90 @@ def main():
         if r.returncode != 0:
             print('FAIL clock run rc %d\n%s' % (r.returncode, r.stdout[-1500:])); fails += 1
 
+    # run 7: resize the job editor (one page, pages, one page); a small screen
+    jobs7 = os.path.join(work, 'jobs7')
+    os.makedirs(jobs7)
+    for screen, resize in (('1024x768', True), ('640x256', False), ('640x200', False)):
+        open(os.path.join(jobs7, 'Ed.job'), 'w').write('Name=Ed\nDestination=%s\nSource=%s\nKeepFull=4\n' % (dest, A))
+        sn = 'ed_' + screen
+        p7 = ['lvrow 1 0', 'gadid %d' % MAIN_EDIT] + shot(sn)
+        if resize:
+            p7 += ['set %d 9' % ED_KEEP, 'gadid %d' % ED_CATCHUP, 'set %d after.script' % ED_AFTER,
+                   'size 1000 700'] + shot(sn + '_big') + ['size 300 100'] + shot(sn + '_small')
+            for n in range(3):
+                p7 += ['gadid %d' % ED_PAGE] + shot(sn + '_page%d' % (n + 2))
+            p7 += ['size 900 500'] + shot(sn + '_again')
+        else:
+            p7 += ['gadid %d' % ED_PAGE] + shot(sn + '_page2') + ['gadid %d' % ED_PAGE, 'set %d 9' % ED_KEEP,
+                   'gadid %d' % ED_CATCHUP] + shot(sn + '_page3') + ['gadid %d' % ED_PAGE,
+                   'set %d after.script' % ED_AFTER] + shot(sn + '_page4')
+        p7 += ['gadid %d' % ED_SAVE, 'quit', '']
+        open(script, 'w').write('\n'.join(p7))
+        r = subprocess.run([GUI], env=dict(env, AMIBACKUP_JOBS=jobs7, AMIBACKUP_GUI_SIZE=screen),
+                           capture_output=True, text=True, timeout=300)
+        got = open(os.path.join(jobs7, 'Ed.job')).read().splitlines()
+        missing = [x for x in ('Name=Ed', 'Destination=' + dest, 'Source=' + A, 'KeepFull=9', 'CatchUp=No',
+                               'ScriptAfter=after.script') if x not in got]
+        if r.returncode != 0 or missing:
+            print('FAIL editor %s rc %d, missing %s in %s\n%s' % (screen, r.returncode, missing, got, r.stdout[-1500:])); fails += 1
+
+    # run 8: the other windows; its own copy of the backups
+    for screen, small in (('1024x768', False), ('640x256', True), ('640x200', True)):
+        dest8, jobs8, out8 = (os.path.join(work, n + screen) for n in ('dest8', 'jobs8', 'out8'))
+        shutil.copytree(dest, dest8)
+        os.makedirs(jobs8)
+        open(os.path.join(jobs8, 'Work.job'), 'w').write('Name=Work\nDestination=%s\nSource=%s\nKeepFull=4\n' % (dest8, A))
+        sn = 'win_' + screen
+        def sizes(name):
+            return shot(sn + '_' + name) + ([] if small else ['size 1000 740'] + shot(sn + '_' + name + '_big') +
+                                            ['size 200 100'] + shot(sn + '_' + name + '_small'))
+        p8 = sizes('main') + ['async', 'gadid %d' % MAIN_FULL, 'size 640 500', 'size 700 400', 'sync',
+                              'expect Full backup of Work'] + shot(sn + '_backup')
+        p8 += ['gadid 15', 'expect Full backup of Work'] + sizes('log') + ['expect Full backup of Work', 'gadid 17']
+        p8 += ['gadid %d' % MAIN_RESTORE, 'set %d %s' % (RS_TO, out8)] + sizes('restore')
+        p8 += ['async', 'gadid %d' % RS_RESTORE, 'size 700 500', 'size 630 300', 'sync', 'gad OK'] + shot(sn + '_restored')
+        p8 += ['gadid %d' % RS_CLOSE, 'quit', '']
+        open(script, 'w').write('\n'.join(p8))
+        r = subprocess.run([GUI], env=dict(env, AMIBACKUP_JOBS=jobs8, AMIBACKUP_GUI_SIZE=screen),
+                           capture_output=True, text=True, timeout=300)
+        have = files_under(out8) if os.path.isdir(out8) else {}
+        want8 = files_under(A)
+        if r.returncode != 0 or have != want8:
+            print('FAIL windows %s rc %d, restored %s, expected %s\n%s%s' % (screen, r.returncode, sorted(have), sorted(want8),
+                                                                       r.stdout[-1500:], r.stderr[-3000:])); fails += 1
+
+    # run 9: the tree and the directory picker, "Backups found"
+    many = os.path.join(A, 'Many')
+    os.makedirs(many)
+    for n in range(60):
+        os.makedirs(os.path.join(many, 'dir%02d' % n))
+    for screen, small in (('1024x768', False), ('640x256', True), ('640x200', True)):
+        jobs9, out9 = (os.path.join(work, n + screen) for n in ('jobs9', 'out9'))
+        os.makedirs(jobs9)
+        open(os.path.join(jobs9, 'Ed.job'), 'w').write('Name=Ed\nDestination=%s\nSource=%s\nKeepFull=4\n' % (dest, os.path.join(many, 'dir40')))
+        sn = 'tree_' + screen
+        def sizes(name):
+            return shot(sn + '_' + name) + ([] if small else ['size 1000 740'] + shot(sn + '_' + name + '_big') +
+                                            ['size 200 100'] + shot(sn + '_' + name + '_small'))
+        # tree: volume A is open to Many/dir40; from the top down to Many (A, Docs, Many), then dir00: tick
+        p9 = ['gadid %d' % MAIN_EDIT, 'gadid %d' % ED_SELECT] + key(DOWN) + sizes('job') + key(DOWN) + key(DOWN) + [SPACE]
+        p9 += shot(sn + '_ticked') + ['gadid %d' % TREE_DONE]
+        # picker: text typed in the field survives a resize
+        p9 += ['gadid 202', 'set %d %s' % (PICK_PATH, B)] + sizes('pick') + ['gad OK', 'gadid %d' % ED_SAVE, 'expect to back up changed', 'gad OK']
+        # the second backup found (Work), chosen before a resize
+        p9 += ['gadid %d' % MAIN_IMPORT, 'set %d %s' % (PICK_PATH, disk), 'gad OK', 'expect Backups found', 'lvrow %d 1' % FIND_LIST]
+        p9 += sizes('found') + ['gadid %d' % FIND_OPEN, 'expect in the job list as Work', 'gad OK', 'quit', '']
+        open(script, 'w').write('\n'.join(p9))
+        r = subprocess.run([GUI], env=dict(env, AMIBACKUP_JOBS=jobs9, AMIBACKUP_GUI_SIZE=screen),
+                           capture_output=True, text=True, timeout=300)
+        got = open(os.path.join(jobs9, 'Ed.job')).read().splitlines()
+        want9 = ['Destination=' + B, 'Source=' + os.path.join(many, 'dir40'), 'Source=' + os.path.join(many, 'dir00')]
+        missing = [x for x in want9 if x not in got]
+        if r.returncode != 0 or missing or sorted(os.listdir(jobs9)) != ['Ed.job', 'Work.job']:
+            print('FAIL trees %s rc %d, missing %s in %s, jobs %s\n%s%s' % (screen, r.returncode, missing, got, os.listdir(jobs9),
+                                                                         r.stdout[-1500:], r.stderr[-3000:])); fails += 1
+    shutil.rmtree(many)
+
     jobdir = os.path.join(dest, 'Work')
     try:
         baks = abformat.check_jobdir(jobdir)
@@ -200,7 +290,7 @@ def main():
         print('FAIL restored %s, expected %s' % (sorted(got), sorted(expect))); fails += 1
 
     print('guitest: %s' % ('OK   tree: tick volume, untick dir, keep filtered file, second volume; '
-                           'full, incremental, restore tree, picker + new drawer, Stop, View log, recovery without a job, clock warning, import' if not fails else '%d failure(s)' % fails))
+                           'full, incremental, restore tree, picker + new drawer, Stop, View log, recovery without a job, clock warning, import, all windows resized + small screens' if not fails else '%d failure(s)' % fails))
     if not fails:
         shutil.rmtree(work)
     else:

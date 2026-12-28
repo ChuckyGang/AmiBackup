@@ -308,6 +308,7 @@ void   SetWindowTitles(struct Window *win, UBYTE *wtitle, UBYTE *stitle);
 BOOL   WindowLimits(struct Window *win, LONG minw, LONG minh, ULONG maxw, ULONG maxh);
 UWORD  AddGList(struct Window *win, struct Gadget *g, ULONG pos, LONG num, APTR req);
 UWORD  RemoveGList(struct Window *win, struct Gadget *g, LONG num);
+void   RefreshWindowFrame(struct Window *win);
 void   RefreshGList(struct Gadget *g, struct Window *win, APTR req, LONG num);
 BOOL   ActivateGadget(struct Gadget *g, struct Window *win, APTR req);
 BOOL   SetMenuStrip(struct Window *win, struct Menu *menu);

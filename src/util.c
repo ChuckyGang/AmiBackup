@@ -258,6 +258,13 @@ BOOL ab_parse_date(const char *s, ABDate *d, BOOL end_of_day)
     return TRUE;
 }
 
+ULONG ab_ticks(void)
+{
+    ABDate d;
+    plat_now(&d);
+    return (d.days * 1440UL + d.mins) * 3000UL + d.ticks;
+}
+
 ULONG ab_secs(const ABDate *d) { return d->days * 86400UL + d->mins * 60UL + d->ticks / 50UL; }
 
 void ab_from_secs(ULONG secs, ABDate *d)

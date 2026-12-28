@@ -63,6 +63,10 @@ INSTALLATION
 
 CHANGES
 
+ 0.4  A progress bar for backup, restore and verify, with the number of
+      files and MB written and skipped, and the speed.  The scheduler
+      window has it too.  The log tells the time and average speed.
+      All windows can be resized, and fit on small screens.
  0.3  The title of the restore window turned into strange characters
       while a restore was running.
  0.2  First version on Aminet.

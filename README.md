@@ -42,6 +42,12 @@ and the Linux window. Click **Releases** on that page, then
 * **Everything a file has.** Restored files get back their protection
   bits (including h/s/p/a), comments, dates, soft and hard links, and
   owner on v39+ filesystems. Directory dates are restored too.
+* **You see how far it is.** A progress bar, the present file, the number
+  of files and MB written and skipped (unchanged, filtered out, or
+  already there in a restore) and the speed. A full backup counts the
+  files first; an incremental one goes by the number of files in the
+  previous backup, so there the bar is an estimate. The log tells the time
+  and the average speed.
 * **Any filesystem.** It works at the file level through dos.library, so
   OFS, FFS, SFS, PFS3 and the rest all work. Each backup records the
   filesystem type, volume name and block size of its sources. You can

@@ -155,13 +155,9 @@ static void carry_prev(BK *b, const char *rel)
         }
         if (!cat_put(&b->cat, p)) { b->fatal = TRUE; rep_msg(b->rep, RL_ERROR, "Cannot write the catalog"); }
         if (p->type == REC_FILE) b->st->files++;
+        rep_end(b->rep, RP_OTHER, 0);
         prev_next(b);
     }
-}
-
-static void progress(BK *b, const char *full)
-{
-    rep_progress(b->rep, full, b->st->written + b->st->unchanged, b->st->raw);
 }
 
 static BOOL same_meta(const CatRec *p, const DEnt *e)
@@ -209,14 +205,65 @@ static BOOL put_rec(BK *b)
     return TRUE;
 }
 
+/* Is this directory entry to be backed up?  Also fills in pi for it. */
+#define W_NO       0
+#define W_YES      1
+#define W_FILTERED 2
+static LONG wanted(BK *b, const char *full, const char *canonchild, const DEnt *e, PInfo *pi)
+{
+    BOOL below = FALSE;
+    LONG dec;
+    if (b->jobcanon[0] && !ab_stricmp(canonchild, b->jobcanon)) return W_NO;   /* our own backups */
+    dec = sel_path(&b->sel, full, &below);
+    if (dec == SEL_EXCLUDE && !(e->type == REC_DIR && below)) return W_NO;
+    memset(pi, 0, sizeof(*pi));
+    ab_strlcpy(pi->name, e->name, sizeof(pi->name));
+    pi->type = e->type; pi->size = e->size; pi->prot = e->prot; pi->date = e->date;
+    return sel_filtered(&b->sel, full, pi) ? W_FILTERED : W_YES;
+}
+
+/* Count what walk() will meet below rel, for the progress.  Errors are
+ * left for walk() to report.  FALSE: stopped. */
+static BOOL count_dir(BK *b, const char *rel)
+{
+    DList d;
+    char *relchild = (char *)mem_alloc(AB_PATHLEN * 3 + sizeof(PInfo)), *full, *canonchild;
+    PInfo *pi;
+    LONG i;
+    BOOL ok = TRUE;
+    if (!relchild) return TRUE;
+    full = relchild + AB_PATHLEN;
+    canonchild = full + AB_PATHLEN;
+    pi = (PInfo *)(canonchild + AB_PATHLEN);
+    memset(&d, 0, sizeof(d));
+    ab_join(full, AB_PATHLEN, b->root, rel);
+    if (!plat_scandir(full, dlist_fn, &d) && !d.nomem) {
+        for (i = 0; ok && i < d.n; i++) {
+            const DEnt *e = &d.e[i];
+            if (rep_aborted(b->rep)) { ok = FALSE; break; }
+            ab_join(relchild, AB_PATHLEN, rel, e->name);
+            if (!rel[0]) ab_strlcpy(relchild, e->name, AB_PATHLEN);
+            ab_join(full, AB_PATHLEN, b->root, relchild);
+            ab_join(canonchild, AB_PATHLEN, b->canon, relchild);
+            if (wanted(b, full, canonchild, e, pi) != W_YES) continue;
+            rep_count(b->rep, full, e->type == REC_FILE, e->type == REC_FILE ? e->size : 0);
+            if (e->type == REC_DIR) ok = count_dir(b, relchild);
+        }
+    }
+    dlist_free(&d);
+    mem_free(relchild);
+    return ok;
+}
+
 static void walk(BK *b, const char *rel);
 
 static void do_entry(BK *b, const char *rel, const DEnt *e)
 {
     char *relchild, *full, *canonchild;
     CatRec *r = b->r;
-    BOOL below = FALSE, match;
-    LONG dec;
+    BOOL match;
+    LONG how = RP_OTHER, dec;
+    BOOL counted = TRUE;                    /* rep_end() still to be called */
     PInfo pi;
 
     relchild = (char *)mem_alloc(AB_PATHLEN * 3);
@@ -228,14 +275,15 @@ static void do_entry(BK *b, const char *rel, const DEnt *e)
     ab_join(full, AB_PATHLEN, b->root, relchild);
     ab_join(canonchild, AB_PATHLEN, b->canon, relchild);
 
-    if (b->jobcanon[0] && !ab_stricmp(canonchild, b->jobcanon)) goto done;   /* our own backups */
-
-    dec = sel_path(&b->sel, full, &below);
-    if (dec == SEL_EXCLUDE && !(e->type == REC_DIR && below)) goto done;
-    memset(&pi, 0, sizeof(pi));
-    ab_strlcpy(pi.name, e->name, sizeof(pi.name));
-    pi.type = e->type; pi.size = e->size; pi.prot = e->prot; pi.date = e->date;
-    if (sel_filtered(&b->sel, full, &pi)) { rep_msg(b->rep, RL_DEBUG, "Filtered: %s", full); goto done; }
+    dec = wanted(b, full, canonchild, e, &pi);
+    if (dec != W_YES) {
+        counted = FALSE;
+        if (dec == W_FILTERED) {
+            rep_msg(b->rep, RL_DEBUG, "Filtered: %s", full);
+            if (e->type == REC_FILE) rep_filtered(b->rep, e->size);
+        }
+        goto done;
+    }
 
     memset(r, 0, sizeof(*r));
     r->type = e->type;
@@ -284,12 +332,14 @@ static void do_entry(BK *b, const char *rel, const DEnt *e)
 
     if (r->type == REC_DIR) {
         b->st->dirs++;
+        rep_end(b->rep, RP_OTHER, 0);
+        counted = FALSE;
         if (put_rec(b)) walk(b, relchild);
         goto done;
     }
 
     /* a file */
-    progress(b, full);
+    rep_file(b->rep, full, e->size);
     if (!b->full && match && same_meta(b->pr, e) && b->pr->size == pi.size) {
         BOOL keep = TRUE;
         if (b->j->check && e->size) {
@@ -303,6 +353,7 @@ static void do_entry(BK *b, const char *rel, const DEnt *e)
             r->size = b->pr->size; r->crc = b->pr->crc; r->flags = b->pr->flags;
             r->bref = b->pr->bref; r->vol = b->pr->vol; r->off = b->pr->off;
             b->st->unchanged++;
+            how = RP_SKIP;
             b->st->files++;
             put_rec(b);
             goto done;
@@ -315,6 +366,7 @@ static void do_entry(BK *b, const char *rel, const DEnt *e)
         if (f) pf_close(f);
         if (empty) {
             b->st->written++; b->st->files++;
+            how = RP_DONE;
             put_rec(b);
             goto done;
         }
@@ -347,9 +399,11 @@ static void do_entry(BK *b, const char *rel, const DEnt *e)
         r->bref = b->self;
         b->st->written++;
         b->st->files++;
+        how = RP_DONE;
         put_rec(b);
     }
 done:
+    if (counted) rep_end(b->rep, how, e->type == REC_FILE ? e->size : 0);
     mem_free(relchild);
 }
 
@@ -407,6 +461,7 @@ LONG backup_run(const Job *j, LONG mode, Report *rep, BackupStats *st)
     LONG rc = RETURN_ERROR, i;
     BackupStats dummy;
     BOOL listed = FALSE;
+    ULONG nprev = 0;
     ULONG err0 = rep ? rep->errors : 0, warn0 = rep ? rep->warnings : 0;
 
     if (!st) st = &dummy;
@@ -450,6 +505,7 @@ LONG backup_run(const Job *j, LONG mode, Report *rep, BackupStats *st)
     if (!b->full) {
         BakInfo *last = &list.b[list.n - 1];
         repo_catpath(jobdir, last, path, AB_PATHLEN);
+        if (!cat_peek(path, b->hdr, &nprev)) nprev = 0;      /* hdr: filled in below */
         if (!cat_open(&b->prev, path, b->phdr)) {
             rep_msg(rep, RL_WARN, "The last catalog (%s) cannot be read - making a full backup", path);
             b->full = TRUE;
@@ -546,6 +602,23 @@ LONG backup_run(const Job *j, LONG mode, Report *rep, BackupStats *st)
     sel_init(&b->sel, j, TRUE);
     if (!plat_fullpath(jobdir, b->jobcanon, sizeof(b->jobcanon))) b->jobcanon[0] = 0;
 
+    /* How much there is to do.  A full backup counts it first.  For an
+     * incremental one that would take nearly as long as the backup, so it
+     * goes by the number of objects in the previous catalog. */
+    rep_begin(rep);
+    if (!b->full) {
+        rep_total(rep, nprev);
+    } else if (rep && rep->progress) {
+        for (i = 0; i < j->nsrc && !b->fatal; i++) {
+            BOOL below;
+            ab_strlcpy(b->root, j->src[i], sizeof(b->root));
+            if (!plat_fullpath(b->root, b->canon, sizeof(b->canon))) continue;
+            if (sel_path(&b->sel, b->root, &below) == SEL_EXCLUDE && !below) continue;
+            if (!count_dir(b, "")) { b->fatal = TRUE; rep_msg(rep, RL_ERROR, "Stopped"); }
+        }
+    }
+    rep_run(rep, PRG_BACKUP);
+
     for (i = 0; i < j->nsrc && !b->fatal; i++) {
         PInfo pi;
         b->src = (UWORD)i;
@@ -600,6 +673,7 @@ LONG backup_run(const Job *j, LONG mode, Report *rep, BackupStats *st)
                 st->files, st->written, st->unchanged, st->dirs, st->links);
         rep_msg(rep, RL_INFO, "Read %s, stored %s in %ld volume(s) as %s-%c", s1, s2, (LONG)b->vw.vol, st->stamp, st->type);
         if (st->failed) rep_msg(rep, RL_INFO, "%lu object(s) could not be read (see above)", st->failed);
+        rep_finish(rep);
     }
     if (b->full && j->keepfull) repo_prune(jobdir, j->keepfull, rep);
     rc = (rep && rep->errors > err0) ? RETURN_ERROR : (st->failed || (rep && rep->warnings > warn0)) ? RETURN_WARN : RETURN_OK;

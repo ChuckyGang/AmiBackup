@@ -538,3 +538,31 @@ These backups are already in the job list, as %s.
 ;
 MSG_IMP_ROOT
 These backups are in the root of a disk. To import them,\nmove them into a directory. Restore can use them as they are.
+;
+MSG_ED_PAGE1
+Page 1 of 4: What to back up
+;
+MSG_ED_PAGE2
+Page 2 of 4: Options
+;
+MSG_ED_PAGE3
+Page 3 of 4: Schedule
+;
+MSG_ED_PAGE4
+Page 4 of 4: Scripts
+;
+MSG_PRG_COUNT
+Counting: %lu files, %s
+;
+MSG_PRG_BACKUP
+Files: %lu written (%s), %lu skipped (%s)
+;
+MSG_PRG_RESTORE
+Files: %lu restored (%s), %lu skipped (%s)
+;
+MSG_PRG_VERIFY
+Files: %lu checked (%s)
+;
+MSG_PRG_PERSEC
+/s
+;

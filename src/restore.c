@@ -151,6 +151,7 @@ static LONG do_restore(const RestoreOpts *o, Report *rep)
     if (!vr_init(&vr, o->jobdir)) { rep_msg(rep, RL_ERROR, "Out of memory"); rc = RETURN_FAIL; goto out0; }
     sel_init(&sel, o->sel, o->sel ? o->sel_default : TRUE);
 
+    rep_begin(rep);
     for (pass = 0; pass < 2; pass++) {
         LONG n;
         if (!open_snapshot(o->jobdir, o->stamp, &c, h, rep)) { rc = RETURN_ERROR; goto out; }
@@ -172,6 +173,7 @@ static LONG do_restore(const RestoreOpts *o, Report *rep)
             if (pass == 0) {
                 ULONG ml = (!o->to && r->src < h->nsrc) ? srcmax[r->src] : maxname;
                 total++;
+                rep_count(rep, r->path, r->type == REC_FILE, r->type == REC_FILE ? r->size : 0);
                 if (strlen(ab_basename(r->path)) > ml) {
                     if (longnames < 20) rep_msg(rep, RL_WARN, "Name too long for the target filesystem: %s", r->path);
                     longnames++;
@@ -180,10 +182,15 @@ static LONG do_restore(const RestoreOpts *o, Report *rep)
             }
             dest_path(o, h, r, dest, AB_PATHLEN);
             pop_dirs(&dirs, dest);
-            if (strlen(ab_basename(dest)) > ((!o->to && r->src < h->nsrc) ? srcmax[r->src] : maxname)) { skipped++; continue; }
+            if (strlen(ab_basename(dest)) > ((!o->to && r->src < h->nsrc) ? srcmax[r->src] : maxname)) {
+                skipped++;
+                rep_end(rep, RP_SKIP, r->type == REC_FILE ? r->size : 0);
+                continue;
+            }
             make_parents(dest);
             if (r->type == REC_DIR) {
                 DirMeta *d = (DirMeta *)mem_alloc(sizeof(DirMeta));
+                rep_end(rep, RP_OTHER, 0);
                 if (!plat_mkdir(dest)) {
                     char t[100];
                     plat_errtext(plat_ioerr(), t, sizeof(t));
@@ -204,6 +211,7 @@ static LONG do_restore(const RestoreOpts *o, Report *rep)
             }
             if (r->type != REC_FILE) {
                 Link *l = (Link *)mem_alloc(sizeof(Link));
+                rep_end(rep, RP_OTHER, 0);
                 if (!l || !(l->path = ab_strdup(dest)) || !(l->target = ab_strdup(r->link))) {
                     rep_msg(rep, RL_ERROR, "Out of memory");
                     rc = RETURN_FAIL;
@@ -223,17 +231,19 @@ static LONG do_restore(const RestoreOpts *o, Report *rep)
                     if (o->overwrite == OW_NEVER || (o->overwrite == OW_OLDER && ab_datecmp(&ex.date, &r->date) >= 0)) {
                         rep_msg(rep, RL_DEBUG, "Exists, not replaced: %s", dest);
                         skipped++;
+                        rep_end(rep, RP_SKIP, r->size);
                         continue;
                     }
                     plat_setprot(dest, 0);
                 }
-                rep_progress(rep, dest, files, bytes);
+                rep_file(rep, dest, r->size);
                 f = pf_open(dest, PF_WRITE);
                 if (!f) {
                     char t[100];
                     plat_errtext(plat_ioerr(), t, sizeof(t));
                     rep_msg(rep, RL_ERROR, "Cannot create %s (%s)", dest, t);
                     failed++;
+                    rep_end(rep, RP_OTHER, r->size);
                     continue;
                 }
                 if (r->bref != BREF_NONE) e = vr_extract(&vr, h, r, f, rep);
@@ -246,12 +256,13 @@ static LONG do_restore(const RestoreOpts *o, Report *rep)
                 if (e != VR_OK) {
                     rep_msg(rep, RL_ERROR, "%s: %s", dest, vr_errtext(e));
                     failed++;
-                    if (e != VR_CRC) { plat_delete(dest); continue; }
+                    if (e != VR_CRC) { plat_delete(dest); rep_end(rep, RP_OTHER, r->size); continue; }
                 }
                 if (r->flags & RECF_INCOMPLETE)
                     rep_msg(rep, RL_WARN, "%s was incomplete when it was backed up", dest);
                 plat_setmeta(dest, r->prot, r->comment, &r->date, r->uid, r->gid);
                 files++;
+                rep_end(rep, RP_DONE, r->size);
                 bytes += r->size;
             }
         }
@@ -261,6 +272,7 @@ static LONG do_restore(const RestoreOpts *o, Report *rep)
             rep_msg(rep, RL_INFO, "%lu object(s) selected", total);
             if (longnames) rep_msg(rep, RL_WARN, "%lu name(s) are too long for the target filesystem and will be skipped", longnames);
             if (o->check_only) { rc = longnames ? RETURN_WARN : RETURN_OK; goto out; }
+            rep_run(rep, PRG_RESTORE);
         }
     }
     pop_dirs(&dirs, NULL);
@@ -305,6 +317,7 @@ static LONG do_restore(const RestoreOpts *o, Report *rep)
         ab_sizestr(bytes, s, sizeof(s));
         rep_msg(rep, RL_INFO, "Restored %lu files (%s), %lu directories, %lu links; %lu skipped, %lu failed",
                 files, s, ndirs, nlinks, skipped, failed);
+        rep_finish(rep);
     }
     rc = failed || (rep && rep->errors > err0) ? RETURN_ERROR : skipped ? RETURN_WARN : RETURN_OK;
 out:
@@ -384,16 +397,25 @@ static LONG do_verify(const char *jobdir, const char *stamp, Report *rep)
     }
     if (!open_snapshot(jobdir, stamp, &c, h, rep)) { vr_free(&vr); mem_free(h); mem_free(r); return RETURN_ERROR; }
     rep_msg(rep, RL_INFO, "Verifying %s-%c", h->stamp, h->type);
+    rep_begin(rep);                                  /* the total first */
+    while (cat_next(&c, r) > 0) {
+        if (rep_aborted(rep)) break;                 /* and again below */
+        if (r->type == REC_FILE && r->bref != BREF_NONE) rep_count(rep, r->path, TRUE, r->size);
+    }
+    cat_close(&c);
+    if (!open_snapshot(jobdir, stamp, &c, h, rep)) { vr_free(&vr); mem_free(h); mem_free(r); return RETURN_ERROR; }
+    rep_run(rep, PRG_VERIFY);
     while ((n = cat_next(&c, r)) > 0) {
         LONG e;
         if (r->type != REC_FILE || r->bref == BREF_NONE) continue;
         if (rep_aborted(rep)) { rep_msg(rep, RL_ERROR, "Stopped"); rc = RETURN_ERROR; break; }
         restore_srcpath(h, r, full, sizeof(full));
-        rep_progress(rep, full, checked, bytes);
+        rep_file(rep, full, r->size);
         e = vr_extract(&vr, h, r, NULL, rep);
         if (e == VR_STOPPED) { rep_msg(rep, RL_ERROR, "Stopped"); rc = RETURN_ERROR; break; }
         checked++;
         bytes += r->size;
+        rep_end(rep, RP_DONE, r->size);
         if (e != VR_OK) { rep_msg(rep, RL_ERROR, "%s: %s", full, vr_errtext(e)); bad++; }
     }
     if (n < 0) { rep_msg(rep, RL_ERROR, "The catalog is damaged"); rc = RETURN_ERROR; }
@@ -402,6 +424,7 @@ static LONG do_verify(const char *jobdir, const char *stamp, Report *rep)
         char s[32];
         ab_sizestr(bytes, s, sizeof(s));
         rep_msg(rep, RL_INFO, "%lu files (%s) checked, %lu bad", checked, s, bad);
+        if (n == 0) rep_finish(rep);
     }
     if (bad) rc = RETURN_ERROR;
     vr_free(&vr);

@@ -4,8 +4,9 @@
  *   main window   jobs | job information
  *                 New  Edit  Delete  Full backup  Incremental  Restore...
  *                 Verify  Prune  Scheduler  View log  Import...  About  Stop
- *                 log, status line
- *   job editor    settings of one job (docs/FORMAT.md 6)
+ *                 log, progress bar, status line
+ *   job editor    settings of one job (docs/FORMAT.md 6); resizable, on
+ *                 pages when it is too small for all of them
  *   file browser  include / exclude paths, a directory at a time
  *   restore       pick a backup, mark what to restore, where to
  *   find backup   backups of another installation (no job needed)
@@ -39,6 +40,7 @@
 #include "ab.h"
 #include "gui.h"
 #include "seltree.h"
+#include "gadwin.h"
 #include "version.h"
 #include "locale_support.h"
 
@@ -61,10 +63,13 @@ enum { RID_BACKUPS = 300, RID_FILES, RID_TARGET, RID_TO, RID_TOPICK, RID_OVERWRI
        FID_LIST, FID_OPEN, FID_CANCEL };
 
 struct Line { struct Node node; char text[1]; };
+struct Rest;
 
 struct Gui {
     struct Screen *scr;
     APTR           vi;
+    struct TextAttr *font;        /* the screen's, or topaz 8 when the windows do not fit with that */
+    struct TextFont *tf;          /* topaz 8 if used, else NULL */
     UWORD          fh, cw, baseline, bor_l, bor_t, bor_r, bor_b;
     struct Window *win;
     struct Gadget *glist, *g_jobs, *g_info[5], *g_log, *g_stop, *g_sched;
@@ -78,12 +83,29 @@ struct Gui {
     struct List    lines;
     ULONG          nlines, pending;
     BOOL           lines_attached;
-    UWORD          log_cols, status_y, win_w, win_h;
+    UWORD          log_cols, log_vis, status_y;
+    UWORD          win_w, win_h;  /* the main window's size its gadgets were made for */
     char           status[200];
+    LONG           permille;      /* the progress bar, -1 = empty */
+    char           pfile[AB_NAMELEN], ptext[200];     /* the file, and the text for busyinfo */
+    UWORD          bar_y;
     BOOL           quit, busy, stop;
+    UWORD          ed_w, ed_h, rs_w, rs_h, lg_w, lg_h, fd_w, fd_h;    /* sizes of the job editor, restore, log and
+                                                             "Backups found" window once the user changed them, else 0 */
+    struct Rest   *rest;          /* the restore window while it is open */
     struct Window *busywin;
-    ULONG          progcount;
 };
+
+/* the sizes of the screen's font */
+static void font_sizes(struct Gui *g)
+{
+    struct TextFont *f = g->scr->RastPort.Font;
+    g->font = g->scr->Font;
+    g->fh = g->scr->Font->ta_YSize;
+    g->baseline = f ? f->tf_Baseline : g->fh - 2;
+    g->cw = f ? f->tf_XSize : 8;
+    if (!g->cw) g->cw = 8;
+}
 
 static void init_list(struct List *l)
 {
@@ -137,8 +159,10 @@ static LONG ask(struct Window *w, const char *body, const char *gadgets)
 
 static void tell(struct Window *w, const char *body) { ask(w, body, GS(MSG_OK)); }
 
-/* pixel width of a string in the screen font */
-static UWORD textw(struct Gui *g, const char *s) { return (UWORD)TextLength(&g->scr->RastPort, (CONST_STRPTR)s, strlen(s)); }
+static struct TextAttr topaz8 = { (STRPTR)"topaz.font", 8, 0, 0 };
+
+/* pixel width of a string in the windows' font */
+static UWORD textw(struct Gui *g, const char *s) { return (UWORD)(g->tf ? strlen(s) * 8 : TextLength(&g->scr->RastPort, (CONST_STRPTR)s, strlen(s))); }
 
 /* room for the widest of some PLACETEXT_LEFT labels */
 static UWORD labelw(struct Gui *g, const LONG *ids, LONG n)
@@ -163,9 +187,11 @@ static struct Gadget *mk(struct Gadget *prev, struct NewGadget *ng, ULONG kind, 
     return prev ? CreateGadgetA(kind, prev, ng, t) : NULL;
 }
 
-static struct Window *open_win(struct Gui *g, const char *title, UWORD w, UWORD h, struct Gadget *gl)
+/* A window with a size gadget; the caller adds the gadgets once it knows the
+ * borders, and again on IDCMP_NEWSIZE. */
+static struct Window *open_win_size(struct Gui *g, const char *title, UWORD w, UWORD h)
 {
-    struct TagItem wt[11];
+    struct TagItem wt[10];
     LONG i = 0;
     if (w > g->scr->Width) w = g->scr->Width;
     if (h > g->scr->Height) h = g->scr->Height;
@@ -174,19 +200,28 @@ static struct Window *open_win(struct Gui *g, const char *title, UWORD w, UWORD 
     wt[i].ti_Tag = WA_Width;     wt[i++].ti_Data = w;
     wt[i].ti_Tag = WA_Height;    wt[i++].ti_Data = h;
     wt[i].ti_Tag = WA_Title;     wt[i++].ti_Data = (IPTR)title;
-    wt[i].ti_Tag = WA_Gadgets;   wt[i++].ti_Data = (IPTR)gl;
     wt[i].ti_Tag = WA_PubScreen; wt[i++].ti_Data = (IPTR)g->scr;
     wt[i].ti_Tag = WA_IDCMP;     wt[i++].ti_Data = IDCMP_CLOSEWINDOW | IDCMP_GADGETUP | IDCMP_REFRESHWINDOW |
                                                    IDCMP_GADGETDOWN | IDCMP_MOUSEMOVE | IDCMP_MOUSEBUTTONS |
-                                                   IDCMP_INTUITICKS;
+                                                   IDCMP_INTUITICKS | IDCMP_NEWSIZE;
     wt[i].ti_Tag = WA_Flags;     wt[i++].ti_Data = WFLG_DRAGBAR | WFLG_DEPTHGADGET | WFLG_CLOSEGADGET |
-                                                   WFLG_ACTIVATE | WFLG_SMART_REFRESH;
+                                                   WFLG_ACTIVATE | WFLG_SMART_REFRESH | WFLG_SIZEGADGET | WFLG_SIZEBBOTTOM;
     wt[i].ti_Tag = TAG_DONE;     wt[i].ti_Data = 0;
     {
         struct Window *win = OpenWindowTagList(NULL, wt);
         if (win) GT_RefreshWindow(win, NULL);
         return win;
     }
+}
+
+static WORD wmax(WORD a, WORD b) { return a > b ? a : b; }
+
+/* mk() at a place */
+static struct Gadget *mkat(struct Gadget *prev, struct NewGadget *ng, ULONG kind, const char *label, UWORD id, ULONG flags,
+                           WORD x, WORD y, WORD w, WORD h, ULONG t1, IPTR d1, ULONG t2, IPTR d2)
+{
+    ng->ng_LeftEdge = x; ng->ng_TopEdge = y; ng->ng_Width = w; ng->ng_Height = h;
+    return mk(prev, ng, kind, label, id, flags, t1, d1, t2, d2);
 }
 
 /* Throw away what piled up in a window's port (clicks on the main
@@ -208,13 +243,23 @@ static void draw_status(struct Gui *g)
 {
     struct RastPort *rp = g->win->RPort;
     UWORD x = g->bor_l + 6;
-    ULONG len = strlen(g->status), max = (ULONG)((g->win_w - g->bor_l - g->bor_r - 12) / g->cw);
+    ULONG len = strlen(g->status);
+    WORD x1 = (WORD)(g->win->Width - g->win->BorderRight - 1), room = (WORD)(x1 - 6 - x);
+    if (x1 <= (WORD)x) return;
+    while (len && TextLength(rp, (CONST_STRPTR)g->status, len) > room) len--;
     SetAPen(rp, 0);
-    RectFill(rp, x, g->status_y, g->win_w - g->bor_r - 1, g->status_y + g->fh - 1);
+    RectFill(rp, x, g->status_y, x1, g->status_y + g->fh - 1);
     SetAPen(rp, 1);
     SetDrMd(rp, JAM1);
     Move(rp, x, g->status_y + g->baseline);
-    Text(rp, (CONST_STRPTR)g->status, len > max ? max : len);
+    Text(rp, (CONST_STRPTR)g->status, len);
+}
+
+static void draw_bar(struct Gui *g)
+{
+    struct Window *w = g->win;
+    WORD x = (WORD)(w->BorderLeft + 6);
+    prog_bar(w, x, (WORD)g->bar_y, (WORD)(w->Width - w->BorderRight - 6 - x), (WORD)g->fh, (WORD)g->baseline, g->permille, g->pfile);
 }
 
 static void set_status(struct Gui *g, const char *s)
@@ -234,7 +279,7 @@ static void lines_attach(struct Gui *g)
 {
     struct TagItem t[3];
     t[0].ti_Tag = GTLV_Labels; t[0].ti_Data = (IPTR)&g->lines;
-    t[1].ti_Tag = GTLV_Top;    t[1].ti_Data = g->nlines > 4 ? g->nlines - 4 : 0;
+    t[1].ti_Tag = GTLV_Top;    t[1].ti_Data = g->nlines > g->log_vis ? g->nlines - g->log_vis : 0;
     t[2].ti_Tag = TAG_DONE;    t[2].ti_Data = 0;
     GT_SetGadgetAttrsA(g->g_log, g->win, NULL, t);
     g->lines_attached = TRUE;
@@ -291,6 +336,10 @@ static void add_line(struct Gui *g, const char *s)
 /* ------------------------------------------------------------------ */
 struct GRep { Report r; struct Gui *g; };
 
+static ULONG main_fit(struct Gui *g);
+static ULONG rest_fit(struct Rest *r);
+static void rest_bar(struct Rest *r);
+
 static void poll(struct Gui *g)
 {
     struct Window *ws[2];
@@ -305,7 +354,8 @@ static void poll(struct Gui *g)
             GT_ReplyIMsg(m);
             if (c == IDCMP_REFRESHWINDOW) {
                 GT_BeginRefresh(ws[i]);
-                if (ws[i] == g->win) draw_status(g);
+                if (ws[i] == g->win) { draw_bar(g); draw_status(g); }
+                else if (g->rest) rest_bar(g->rest);
                 GT_EndRefresh(ws[i], TRUE);
             } else if (c == IDCMP_GADGETUP && (gad->GadgetID == GID_STOP || gad->GadgetID == RID_STOP)) {
                 g->stop = TRUE;
@@ -314,6 +364,12 @@ static void poll(struct Gui *g)
                 if (ws[i] == g->win) g->quit = TRUE;
             }
         }
+    }
+    {                                             /* resized meanwhile? */
+        ULONG seen = main_fit(g);
+        if (seen & SEEN_CLOSE) g->quit = TRUE;
+        if (g->rest) seen |= rest_fit(g->rest);
+        if (seen) g->stop = TRUE;
     }
 }
 
@@ -327,15 +383,23 @@ static void gr_msg(Report *r, LONG level, const char *text)
     add_line(g, buf);
 }
 
-static void gr_progress(Report *r, const char *what, ULONG files, ABQ bytes)
+static void gr_progress(Report *r, const Progress *p)       /* a few times a second */
 {
     struct Gui *g = ((struct GRep *)r)->g;
-    char s[200], sz[32];
-    if ((g->progcount++ & 7) != 0) return;
-    ab_sizestr(bytes, sz, sizeof(sz));
-    snprintf(s, sizeof(s), GS(MSG_STATUS_PROGRESS), files, sz, ab_basename(what));
+    char s[200];
+    prog_text(p, s, sizeof(s));
+    if (p->what[0] || p->permille == 1000) ab_strlcpy(g->pfile, ab_basename(p->what), sizeof(g->pfile));
+    g->permille = p->permille;
     set_status(g, s);
-    if (g->busyinfo) tag_set(g->busyinfo, g->busywin, GTTX_Text, (IPTR)g->status);
+    draw_bar(g);
+    if (g->pending) lines_attach(g);          /* the log is empty while it is detached */
+    if (g->busyinfo) {
+        ULONG len = strlen(s);                    /* TEXT_KIND does not clip before V39 */
+        while (len && textw(g, s) > g->busyinfo->Width - 8) s[--len] = 0;
+        ab_strlcpy(g->ptext, s, sizeof(g->ptext));
+        tag_set(g->busyinfo, g->busywin, GTTX_Text, (IPTR)g->ptext);
+    }
+    if (g->rest) rest_bar(g->rest);
     poll(g);
 }
 
@@ -362,7 +426,11 @@ static void busy(struct Gui *g, struct Window *w, BOOL on)
     g->busy = on;
     g->busywin = w;
     if (on) g->stop = FALSE;          /* kept after the run: was it stopped? */
-    g->progcount = 0;
+    if (on) g->permille = -1;         /* afterwards it stays as it was */
+    g->pfile[0] = 0;
+    g->ptext[0] = 0;
+    draw_bar(g);
+    if (g->rest) rest_bar(g->rest);
     for (gad = g->glist; gad; gad = gad->NextGadget) {
         ULONG i;
         for (i = 0; i < sizeof(ids) / sizeof(ids[0]); i++)
@@ -462,7 +530,13 @@ static void update_sched_button(struct Gui *g)
 static void tree_env(struct Gui *g, TreeEnv *e)
 {
     e->scr = g->scr; e->vi = g->vi;
-    e->fh = g->fh; e->cw = g->cw; e->baseline = g->baseline;
+    {                                    /* these always use the screen's font */
+        UWORD fh = g->fh, cw = g->cw, bl = g->baseline;
+        struct TextAttr *ta = g->font;
+        font_sizes(g);
+        e->fh = g->fh; e->cw = g->cw; e->baseline = g->baseline;
+        g->fh = fh; g->cw = cw; g->baseline = bl; g->font = ta;
+    }
     e->bor_l = g->bor_l; e->bor_t = g->bor_t; e->bor_r = g->bor_r; e->bor_b = g->bor_b;
 }
 
@@ -480,14 +554,53 @@ enum {
     EID_NAME = 200, EID_DEST, EID_DESTPICK, EID_SRCLIST, EID_SELECT,
     EID_PATTERN, EID_MAXKB, EID_XPK, EID_SPLIT, EID_CHECK,
     EID_SCHED, EID_TIME, EID_DAY0, EID_FULLEVERY = EID_DAY0 + 7, EID_FULLDAY, EID_KEEP, EID_CATCHUP,
-    EID_SAVE, EID_CANCEL, EID_BEFORE, EID_AFTER, EID_AFTERALWAYS
+    EID_SAVE, EID_CANCEL, EID_BEFORE, EID_AFTER, EID_AFTERALWAYS, EID_PAGE
 };
 
 #define ED_LINES 48
+#define ED_CBW   26                      /* a GadTools check box */
+#define ED_PAGES 4
+
+/* The settings, by kind.  Their values live in Ed, not in the gadgets: the
+ * gadgets are made anew when the window is resized or the page changes. */
+enum { ES_NAME, ES_DEST, ES_SKIP, ES_MAXKB, ES_SPLIT, ES_TIME, ES_FULLEVERY, ES_KEEP, ES_BEFORE, ES_AFTER, ES_N };
+enum { EC_CHECK, EC_SCHED, EC_CATCHUP, EC_AFTERALWAYS, EC_DAY0, EC_N = EC_DAY0 + 7 };
+enum { EY_XPK, EY_FULLDAY, EY_N };
+
+static const struct { UWORD id, max; LONG label; } ed_strs[ES_N] = {
+    { EID_NAME, 30, MSG_ED_NAME }, { EID_DEST, 255, MSG_ED_DEST }, { EID_PATTERN, 255, MSG_ED_SKIP },
+    { EID_MAXKB, 10, MSG_ED_MAXKB }, { EID_SPLIT, 5, MSG_ED_SPLIT }, { EID_TIME, 5, MSG_ED_TIME },
+    { EID_FULLEVERY, 4, MSG_ED_FULLEVERY }, { EID_KEEP, 4, MSG_ED_KEEP },
+    { EID_BEFORE, 255, MSG_ED_BEFORE }, { EID_AFTER, 255, MSG_ED_AFTER }
+};
+static const struct { UWORD id; LONG label; } ed_chks[EC_N] = {
+    { EID_CHECK, MSG_ED_CHECK }, { EID_SCHED, MSG_ED_SCHED }, { EID_CATCHUP, MSG_ED_CATCHUP },
+    { EID_AFTERALWAYS, MSG_ED_AFTERALWAYS },
+    { EID_DAY0, MSG_DAY_MON }, { EID_DAY0 + 1, MSG_DAY_TUE }, { EID_DAY0 + 2, MSG_DAY_WED }, { EID_DAY0 + 3, MSG_DAY_THU },
+    { EID_DAY0 + 4, MSG_DAY_FRI }, { EID_DAY0 + 5, MSG_DAY_SAT }, { EID_DAY0 + 6, MSG_DAY_SUN }
+};
+
+/* the gadgets there are now; NULL for those on another page */
+typedef struct {
+    struct Gadget *list, *str[ES_N], *chk[EC_N], *cyc[EY_N], *srcl;
+} EdGads;
 
 typedef struct {
-    struct Gadget *name, *dest, *srcl, *skip, *maxkb, *xpk, *split, *check, *sched, *time,
-                  *day[7], *fullevery, *fullday, *keep, *catchup, *before, *after, *afteralways;
+    struct Gui    *g;
+    EdGads         gd;
+    char           str[ES_N][256];
+    BOOL           chk[EC_N];
+    LONG           cyc[EY_N];
+    struct TextAttr *font;                /* the screen's, or topaz 8 on a screen too small for that */
+    UWORD          fh, cw;
+    BOOL           topaz, paged;
+    UWORD          page;
+    /* while placing gadgets */
+    struct Gadget *prev;
+    struct NewGadget ng;
+    BOOL           dry;                   /* only measure */
+    WORD           pad, rh, bh, ch;       /* gap, height of a string gadget, button, check box */
+    char          *fulldayl[9], *pagel[ED_PAGES + 1];
     struct List    srcs;
     struct Node    srcnode[ED_LINES];
     char           srctext[ED_LINES][90];
@@ -525,12 +638,44 @@ static void ed_srcs(Ed *e, Job *j)
     }
 }
 
+/* the job's settings into the editor */
+static void ed_load(Ed *e, const Job *j)
+{
+    LONG i;
+    ab_strlcpy(e->str[ES_NAME], j->name, sizeof(e->str[0]));
+    ab_strlcpy(e->str[ES_DEST], j->dest, sizeof(e->str[0]));
+    ab_strlcpy(e->str[ES_SKIP], j->skip, sizeof(e->str[0]));
+    ab_strlcpy(e->str[ES_BEFORE], j->before, sizeof(e->str[0]));
+    ab_strlcpy(e->str[ES_AFTER], j->after, sizeof(e->str[0]));
+    snprintf(e->str[ES_MAXKB], sizeof(e->str[0]), "%lu", j->maxkb);
+    snprintf(e->str[ES_SPLIT], sizeof(e->str[0]), "%lu", j->splitmb);
+    snprintf(e->str[ES_TIME], sizeof(e->str[0]), "%02lu:%02lu", (ULONG)(j->time / 60), (ULONG)(j->time % 60));
+    snprintf(e->str[ES_FULLEVERY], sizeof(e->str[0]), "%lu", (ULONG)j->fullevery);
+    snprintf(e->str[ES_KEEP], sizeof(e->str[0]), "%lu", (ULONG)j->keepfull);
+    e->chk[EC_CHECK] = j->check;
+    e->chk[EC_SCHED] = j->sched;
+    e->chk[EC_CATCHUP] = j->catchup;
+    e->chk[EC_AFTERALWAYS] = j->afteralways;
+    for (i = 0; i < 7; i++) e->chk[EC_DAY0 + i] = (j->days & (1 << ((i + 1) % 7))) != 0;
+    for (i = 0; i < e->nxpk; i++) if (!ab_stricmp(e->xpknames[i], j->xpk)) e->cyc[EY_XPK] = i + 1;
+    e->cyc[EY_FULLDAY] = j->fullday < 0 ? 0 : j->fullday == 0 ? 7 : j->fullday;
+}
+
+/* what the gadgets on screen say now, into the editor */
+static void ed_grab(Ed *e, struct Window *w)
+{
+    LONG i;
+    for (i = 0; i < ES_N; i++) if (e->gd.str[i]) ab_strlcpy(e->str[i], gad_string(e->gd.str[i]), sizeof(e->str[0]));
+    for (i = 0; i < EC_N; i++) if (e->gd.chk[i]) e->chk[i] = gad_checked(e->gd.chk[i], w);
+    for (i = 0; i < EY_N; i++) if (e->gd.cyc[i]) e->cyc[i] = gad_cycle(e->gd.cyc[i], w);
+}
+
 /* the filter settings in the window, so the tree can grey what they skip */
 static void ed_filters(Ed *e, Job *j, struct Window *w)
 {
-    (void)w;
-    ab_strlcpy(j->skip, gad_string(e->skip), sizeof(j->skip));
-    j->maxkb = strtoul(gad_string(e->maxkb), NULL, 10);
+    ed_grab(e, w);
+    ab_strlcpy(j->skip, e->str[ES_SKIP], sizeof(j->skip));
+    j->maxkb = strtoul(e->str[ES_MAXKB], NULL, 10);
 }
 
 static BOOL ed_src_changed(Ed *e, Job *j)
@@ -547,52 +692,323 @@ static BOOL ed_src_changed(Ed *e, Job *j)
 
 static void ed_refresh_srcs(Ed *e, Job *j, struct Window *w)
 {
-    tag_set(e->srcl, w, GTLV_Labels, (IPTR)~0UL);
+    if (e->gd.srcl) tag_set(e->gd.srcl, w, GTLV_Labels, (IPTR)~0UL);
     ed_srcs(e, j);
-    tag_set(e->srcl, w, GTLV_Labels, (IPTR)&e->srcs);
+    if (e->gd.srcl) tag_set(e->gd.srcl, w, GTLV_Labels, (IPTR)&e->srcs);
 }
 
-static BOOL ed_read(Ed *e, Job *j, struct Window *w, char *err, ULONG errsize)
+/* The settings into the job.  FALSE: err says what is wrong, *page is the
+ * page it is on. */
+static BOOL ed_read(Ed *e, Job *j, struct Window *w, char *err, ULONG errsize, UWORD *page)
 {
     LONG i, x;
-    char t[16];
-    ab_strlcpy(j->name, gad_string(e->name), sizeof(j->name));
+    ed_grab(e, w);
+    *page = 2;
+    ab_strlcpy(j->name, e->str[ES_NAME], sizeof(j->name));
     ab_trim(j->name);
-    ab_strlcpy(j->dest, gad_string(e->dest), sizeof(j->dest));
+    ab_strlcpy(j->dest, e->str[ES_DEST], sizeof(j->dest));
     ab_trim(j->dest);
-    ab_strlcpy(j->skip, gad_string(e->skip), sizeof(j->skip));
-    j->maxkb = strtoul(gad_string(e->maxkb), NULL, 10);
-    x = gad_cycle(e->xpk, w);
+    ab_strlcpy(j->skip, e->str[ES_SKIP], sizeof(j->skip));
+    j->maxkb = strtoul(e->str[ES_MAXKB], NULL, 10);
+    x = e->cyc[EY_XPK];
     ab_strlcpy(j->xpk, x > 0 && x <= e->nxpk ? e->xpknames[x - 1] : "", sizeof(j->xpk));
-    j->splitmb = strtoul(gad_string(e->split), NULL, 10);
+    j->splitmb = strtoul(e->str[ES_SPLIT], NULL, 10);
     if (j->splitmb < 1) j->splitmb = 1;
     if (j->splitmb > 2047) j->splitmb = 2047;
-    j->check = gad_checked(e->check, w);
-    j->sched = gad_checked(e->sched, w);
-    ab_strlcpy(t, gad_string(e->time), sizeof(t));
+    j->check = e->chk[EC_CHECK];
+    j->sched = e->chk[EC_SCHED];
     {
         char *end;
-        ULONG h = strtoul(t, &end, 10), m = 0;
+        ULONG h = strtoul(e->str[ES_TIME], &end, 10), m = 0;
         if (*end == ':') m = strtoul(end + 1, NULL, 10);
         if (h > 23 || m > 59 || (*end && *end != ':')) { ab_strlcpy(err, GS(MSG_ERR_TIME), errsize); return FALSE; }
         j->time = (UWORD)(h * 60 + m);
     }
     j->days = 0;
-    for (i = 0; i < 7; i++) if (gad_checked(e->day[i], w)) j->days |= (UBYTE)(1 << ((i + 1) % 7));
-    j->fullevery = (UWORD)strtoul(gad_string(e->fullevery), NULL, 10);
-    x = gad_cycle(e->fullday, w);
+    for (i = 0; i < 7; i++) if (e->chk[EC_DAY0 + i]) j->days |= (UBYTE)(1 << ((i + 1) % 7));
+    j->fullevery = (UWORD)strtoul(e->str[ES_FULLEVERY], NULL, 10);
+    x = e->cyc[EY_FULLDAY];
     j->fullday = (WORD)(x == 0 ? -1 : (x % 7));          /* labels: Any, Mon..Sun */
-    j->keepfull = (UWORD)strtoul(gad_string(e->keep), NULL, 10);
-    j->catchup = gad_checked(e->catchup, w);
-    ab_strlcpy(j->before, gad_string(e->before), sizeof(j->before));
+    j->keepfull = (UWORD)strtoul(e->str[ES_KEEP], NULL, 10);
+    j->catchup = e->chk[EC_CATCHUP];
+    ab_strlcpy(j->before, e->str[ES_BEFORE], sizeof(j->before));
     ab_trim(j->before);
-    ab_strlcpy(j->after, gad_string(e->after), sizeof(j->after));
+    ab_strlcpy(j->after, e->str[ES_AFTER], sizeof(j->after));
     ab_trim(j->after);
-    j->afteralways = gad_checked(e->afteralways, w);
+    j->afteralways = e->chk[EC_AFTERALWAYS];
+    *page = 0;
     if (!job_valid_name(j->name)) { ab_strlcpy(err, GS(MSG_ERR_NAME), errsize); return FALSE; }
     if (!j->dest[0]) { ab_strlcpy(err, GS(MSG_ERR_DEST), errsize); return FALSE; }
     if (!j->nsrc) { ab_strlcpy(err, GS(MSG_ERR_NOSRC), errsize); return FALSE; }
     return TRUE;
+}
+
+/* --- layout ---------------------------------------------------------
+ * Everything on one page, in two columns with the scripts below; in a
+ * window too small for that, one of ED_PAGES pages chosen with a cycle
+ * gadget.  Extra height goes to the list, extra width to the columns.
+ * The ed_sec_* functions place one group of settings from y down and
+ * return the y below it; with e->dry they only measure. */
+static WORD ed_tw(Ed *e, const char *s) { return (WORD)(e->topaz ? strlen(s) * 8 : textw(e->g, s)); }
+
+static WORD ed_labels(Ed *e, const LONG *ids, LONG n)
+{
+    WORD m = 0;
+    while (n-- > 0) { WORD w = ed_tw(e, GS(ids[n])); if (w > m) m = w; }
+    return (WORD)(m + 8);
+}
+
+static struct Gadget *ed_mk(Ed *e, ULONG kind, const char *label, UWORD id, ULONG flags, WORD x, WORD y, WORD w, WORD h,
+                            ULONG t1, IPTR d1, ULONG t2, IPTR d2)
+{
+    if (e->dry) return NULL;
+    e->ng.ng_LeftEdge = x; e->ng.ng_TopEdge = y; e->ng.ng_Width = w; e->ng.ng_Height = h;
+    e->prev = mk(e->prev, &e->ng, kind, label, id, flags, t1, d1, t2, d2);
+    return e->prev;
+}
+
+static void ed_str(Ed *e, LONG n, ULONG flags, WORD x, WORD y, WORD w)
+{
+    e->gd.str[n] = ed_mk(e, STRING_KIND, GS(ed_strs[n].label), ed_strs[n].id, flags, x, y, w, e->rh,
+                         GTST_String, (IPTR)e->str[n], GTST_MaxChars, ed_strs[n].max);
+}
+
+static void ed_chk(Ed *e, LONG n, WORD x, WORD y)
+{
+    e->gd.chk[n] = ed_mk(e, CHECKBOX_KIND, GS(ed_chks[n].label), ed_chks[n].id, PLACETEXT_RIGHT, x, y, ED_CBW, e->ch,
+                         GTCB_Checked, e->chk[n], 0, 0);
+}
+
+static void ed_btn(Ed *e, LONG label, UWORD id, WORD x, WORD y, WORD w)
+{
+    ed_mk(e, BUTTON_KIND, GS(label), id, PLACETEXT_IN, x, y, w, e->bh, 0, 0, 0, 0);
+}
+
+static const LONG ed_llabels[] = { MSG_ED_NAME, MSG_ED_DEST, MSG_ED_MAXKB, MSG_ED_XPK, MSG_ED_SPLIT };
+static const LONG ed_rlabels[] = { MSG_ED_TIME, MSG_ED_FULLEVERY, MSG_ED_FULLDAY, MSG_ED_KEEP };
+static const LONG ed_slabels[] = { MSG_ED_BEFORE, MSG_ED_AFTER };
+
+static WORD ed_sec_files(Ed *e, WORD x, WORD y, WORD w, WORD listh)
+{
+    WORD lbl = ed_labels(e, ed_llabels, 5), pw = (WORD)(ed_tw(e, GS(MSG_BTN_PICK)) + 2 * e->cw);
+    ed_str(e, ES_NAME, PLACETEXT_LEFT, x + lbl, y, w - lbl);
+    y += e->rh + e->pad;
+    ed_str(e, ES_DEST, PLACETEXT_LEFT, x + lbl, y, w - lbl - pw - e->pad);
+    ed_btn(e, MSG_BTN_PICK, EID_DESTPICK, x + w - pw, y + (e->rh - e->bh) / 2, pw);
+    y += e->rh + e->pad + e->fh + 2;
+    e->gd.srcl = ed_mk(e, LISTVIEW_KIND, GS(MSG_ED_SOURCES), EID_SRCLIST, PLACETEXT_ABOVE, x, y, w, listh,
+                       GTLV_Labels, (IPTR)&e->srcs, GTLV_ReadOnly, TRUE);
+    y += listh + e->pad;
+    ed_btn(e, MSG_BTN_CHOOSE, EID_SELECT, x, y, w);
+    return (WORD)(y + e->bh + e->pad);
+}
+
+static WORD ed_sec_options(Ed *e, WORD x, WORD y, WORD w)
+{
+    WORD lbl = ed_labels(e, ed_llabels, 5);
+    ed_str(e, ES_MAXKB, PLACETEXT_LEFT, x + lbl, y, w - lbl);
+    y += e->rh + e->pad;
+    e->gd.cyc[EY_XPK] = ed_mk(e, CYCLE_KIND, GS(MSG_ED_XPK), EID_XPK, PLACETEXT_LEFT, x + lbl, y, w - lbl, e->bh,
+                              GTCY_Labels, (IPTR)e->xpklabels, GTCY_Active, (IPTR)e->cyc[EY_XPK]);
+    y += e->bh + e->pad;
+    ed_str(e, ES_SPLIT, PLACETEXT_LEFT, x + lbl, y, w - lbl);
+    y += e->rh + e->pad;
+    ed_chk(e, EC_CHECK, x, y);
+    return (WORD)(y + e->ch + e->pad);
+}
+
+static WORD ed_sec_sched(Ed *e, WORD x, WORD y, WORD w)
+{
+    WORD lbl = ed_labels(e, ed_rlabels, 4), i;
+    ed_chk(e, EC_SCHED, x, y);
+    y += e->ch + e->pad;
+    ed_str(e, ES_TIME, PLACETEXT_LEFT, x + lbl, y, 8 * e->cw);
+    y += e->rh + e->pad;
+    for (i = 0; i < 7; i++) ed_chk(e, EC_DAY0 + i, x + (i % 4) * (w / 4), y + (i / 4) * (e->ch + e->pad));
+    y += 2 * (e->ch + e->pad);
+    ed_str(e, ES_FULLEVERY, PLACETEXT_LEFT, x + lbl, y, 8 * e->cw);
+    y += e->rh + e->pad;
+    e->gd.cyc[EY_FULLDAY] = ed_mk(e, CYCLE_KIND, GS(MSG_ED_FULLDAY), EID_FULLDAY, PLACETEXT_LEFT, x + lbl, y, w - lbl, e->bh,
+                                  GTCY_Labels, (IPTR)e->fulldayl, GTCY_Active, (IPTR)e->cyc[EY_FULLDAY]);
+    y += e->bh + e->pad;
+    ed_str(e, ES_KEEP, PLACETEXT_LEFT, x + lbl, y, 8 * e->cw);
+    y += e->rh + e->pad;
+    ed_chk(e, EC_CATCHUP, x, y);
+    return (WORD)(y + e->ch + e->pad);
+}
+
+/* the skip list, its label above it: ".lha, .jpg, #?.bak" */
+static WORD ed_sec_skip(Ed *e, WORD x, WORD y, WORD w)
+{
+    y += e->fh + 2;
+    ed_str(e, ES_SKIP, PLACETEXT_ABOVE, x, y, w);
+    return (WORD)(y + e->rh + e->pad);
+}
+
+/* the job's scripts: %j job, %t type, %r result (docs/FORMAT.md 6) */
+static WORD ed_sec_scripts(Ed *e, WORD x, WORD y, WORD w)
+{
+    WORD lbl = ed_labels(e, ed_slabels, 2);
+    ed_str(e, ES_BEFORE, PLACETEXT_LEFT, x + lbl, y, w - lbl);
+    y += e->rh + e->pad;
+    ed_str(e, ES_AFTER, PLACETEXT_LEFT, x + lbl, y, w - lbl);
+    y += e->rh + e->pad;
+    ed_chk(e, EC_AFTERALWAYS, x + lbl, y);
+    return (WORD)(y + e->ch + e->pad);
+}
+
+static void ed_metrics(Ed *e, WORD pad)
+{
+    e->pad = pad;
+    e->rh = e->fh + 6; e->bh = e->fh + 4; e->ch = e->fh + 3;
+}
+
+/* narrowest useful left and right column */
+static void ed_colwidths(Ed *e, WORD *l, WORD *r)
+{
+    WORD m, i, lbl = ed_labels(e, ed_llabels, 5);
+    m = (WORD)(lbl + ed_tw(e, GS(MSG_BTN_PICK)) + 14 * e->cw + e->pad);
+    m = wmax(m, ed_tw(e, GS(MSG_BTN_CHOOSE)) + 2 * e->cw);
+    m = wmax(m, ed_tw(e, GS(MSG_ED_CHECK)) + ED_CBW + 10);
+    *l = m;
+    m = 0;
+    for (i = 0; i < 7; i++) m = wmax(m, ed_tw(e, GS(ed_chks[EC_DAY0 + i].label)));
+    m = (WORD)(4 * (m + ED_CBW + 14));
+    m = wmax(m, ed_labels(e, ed_rlabels, 4) + ed_tw(e, GS(MSG_FULLDAY_ANY)) + 36);
+    m = wmax(m, ed_tw(e, GS(MSG_ED_SCHED)) + ED_CBW + 10);
+    m = wmax(m, ed_tw(e, GS(MSG_ED_CATCHUP)) + ED_CBW + 10);
+    m = wmax(m, ed_tw(e, GS(MSG_ED_SKIP)));
+    *r = m;
+}
+
+/* the space inside the borders a layout needs, with a list of `rows` lines */
+static void ed_need(Ed *e, BOOL paged, WORD pad, WORD rows, WORD *w, WORD *h)
+{
+    WORD l, r, s, a, b, listh = (WORD)(rows * (e->fh + 1) + 4);
+    BOOL dry = e->dry;
+    e->dry = TRUE;
+    ed_metrics(e, pad);
+    ed_colwidths(e, &l, &r);
+    s = (WORD)(ed_labels(e, ed_slabels, 2) + ed_tw(e, GS(MSG_ED_AFTERALWAYS)) + ED_CBW + 10);
+    if (paged) {
+        a = wmax(l, r);
+        for (b = 0; b < ED_PAGES; b++) a = wmax(a, ed_tw(e, e->pagel[b]) + 36);
+        *w = (WORD)(wmax(a, s) + 2 * pad);
+        a = wmax(ed_sec_files(e, 0, 0, l, listh), ed_sec_skip(e, 0, ed_sec_options(e, 0, 0, l), l));
+        a = wmax(a, ed_sec_sched(e, 0, 0, r));
+        a = wmax(a, ed_sec_scripts(e, 0, 0, l));
+        a += e->bh + pad;                                  /* the page gadget */
+    } else {
+        *w = (WORD)(wmax(l + r + 3 * pad, s) + 2 * pad);
+        a = wmax(ed_sec_options(e, 0, ed_sec_files(e, 0, 0, l, listh), l), ed_sec_skip(e, 0, ed_sec_sched(e, 0, 0, r), r));
+        a = (WORD)(ed_sec_scripts(e, 0, a + pad, l));
+    }
+    *h = (WORD)(pad + a + e->bh + pad);                    /* and Save / Cancel */
+    e->dry = dry;
+}
+
+/* the most spacious gap a layout fits with in iw x ih; 0: it does not */
+static WORD ed_fit(Ed *e, BOOL paged, WORD iw, WORD ih)
+{
+    WORD pad, w, h;
+    for (pad = e->fh >= 12 ? 6 : 4; pad >= 2; pad -= 2) {
+        ed_need(e, paged, pad, 3, &w, &h);
+        if (w <= iw && h <= ih) return pad;
+    }
+    return 0;
+}
+
+/* Make the gadgets for the window's present size, and swap them in.
+ * FALSE: out of memory, the old ones are still there. */
+static BOOL ed_layout(Ed *e, struct Window *w, BOOL *closed)
+{
+    EdGads old = e->gd;
+    WORD x = w->BorderLeft, y = w->BorderTop, pad, nw, nh, rows3, listh, cw, bw;
+    WORD iw = (WORD)(w->Width - w->BorderLeft - w->BorderRight), ih = (WORD)(w->Height - w->BorderTop - w->BorderBottom), by;
+
+    if (old.list) ed_grab(e, w);
+    pad = ed_fit(e, FALSE, iw, ih);
+    e->paged = pad == 0;
+    if (e->paged) pad = ed_fit(e, TRUE, iw, ih);
+    if (!pad) pad = 2;
+    ed_need(e, e->paged, pad, 3, &nw, &nh);                /* sets the metrics too */
+    rows3 = (WORD)(3 * (e->fh + 1) + 4);
+
+    memset(&e->gd, 0, sizeof(e->gd));
+    memset(&e->ng, 0, sizeof(e->ng));
+    e->ng.ng_VisualInfo = e->g->vi;
+    e->ng.ng_TextAttr = e->font;
+    e->dry = FALSE;
+    e->prev = CreateContext(&e->gd.list);
+    cw = (WORD)(iw - 2 * pad);
+    by = (WORD)(y + wmax(ih, nh) - pad - e->bh);         /* Save / Cancel at the bottom */
+    x += pad;
+    y += pad;
+    if (e->paged) {
+        ed_mk(e, CYCLE_KIND, NULL, EID_PAGE, 0, x, y, cw, e->bh, GTCY_Labels, (IPTR)e->pagel, GTCY_Active, e->page);
+        y += e->bh + pad;
+        switch (e->page) {
+        case 0:
+            e->dry = TRUE;
+            listh = (WORD)(by - (ed_sec_files(e, x, y, cw, rows3) - rows3));
+            e->dry = FALSE;
+            ed_sec_files(e, x, y, cw, listh);
+            break;
+        case 1:  ed_sec_skip(e, x, ed_sec_options(e, x, y, cw), cw); break;
+        case 2:  ed_sec_sched(e, x, y, cw); break;
+        default: ed_sec_scripts(e, x, y, cw); break;
+        }
+    } else {
+        WORD l, r, sy, spare;
+        ed_colwidths(e, &l, &r);
+        spare = (WORD)(cw - 3 * pad - l - r);
+        l += spare / 2;
+        r = (WORD)(cw - 3 * pad - l);
+        e->dry = TRUE;
+        sy = (WORD)(by - ed_sec_scripts(e, x, 0, cw));      /* the scripts just above the buttons */
+        listh = (WORD)(sy - pad - (ed_sec_options(e, x, ed_sec_files(e, x, y, l, rows3), l) - rows3));
+        e->dry = FALSE;
+        ed_sec_options(e, x, ed_sec_files(e, x, y, l, listh), l);
+        ed_sec_skip(e, x + l + 3 * pad, ed_sec_sched(e, x + l + 3 * pad, y, r), r);
+        ed_sec_scripts(e, x, sy, cw);
+    }
+    bw = (WORD)(wmax(ed_tw(e, GS(MSG_BTN_SAVE)), ed_tw(e, GS(MSG_BTN_CANCEL))) + 4 * e->cw);
+    ed_btn(e, MSG_BTN_SAVE, EID_SAVE, x, by, bw);
+    ed_btn(e, MSG_BTN_CANCEL, EID_CANCEL, x + cw - bw, by, bw);
+    if (!e->prev) {
+        if (e->gd.list) FreeGadgets(e->gd.list);
+        e->gd = old;
+        return FALSE;
+    }
+
+    if (swap_gads(w, old.list, e->gd.list, 0) & SEEN_CLOSE) *closed = TRUE;
+    return TRUE;
+}
+
+/* Open the editor window: the size the user gave it last, or one that
+ * suits the font; never larger than the screen. */
+static struct Window *ed_open(Ed *e, const char *title)
+{
+    struct Gui *g = e->g;
+    struct Window *w;
+    WORD bx = (WORD)(g->bor_l + g->bor_r), by = (WORD)(g->bor_t + wmax(g->bor_b, 10)), nw, nh, ww, wh, pad;
+    WORD sw = g->scr->Width, sh = g->scr->Height;
+
+    e->font = g->font; e->fh = g->fh; e->cw = g->cw;
+    if (!ed_fit(e, FALSE, sw - bx, sh - by) && !ed_fit(e, TRUE, sw - bx, sh - by)) {
+        e->topaz = TRUE;
+        e->font = &topaz8; e->fh = 8; e->cw = 8;
+    }
+    pad = ed_fit(e, FALSE, sw - bx, sh - by);
+    ed_need(e, pad == 0, pad ? pad : 4, 6, &nw, &nh);
+    ww = wmax(nw + nw / 8 + bx, 640);
+    wh = (WORD)(nh + by);
+    if (g->ed_w) { ww = g->ed_w; wh = g->ed_h; }
+    w = open_win_size(g, title, ww, wh);
+    if (!w) return NULL;
+    ed_need(e, TRUE, 2, 3, &nw, &nh);
+    set_limits(w, nw, nh);
+    return w;
 }
 
 /* Returns TRUE if the job was saved. */
@@ -600,28 +1016,21 @@ static BOOL edit_job(struct Gui *g, const char *name)
 {
     Ed *e = (Ed *)AllocVec(sizeof(Ed), MEMF_PUBLIC | MEMF_CLEAR);
     Job *j = (Job *)AllocVec(sizeof(Job), MEMF_PUBLIC | MEMF_CLEAR);
-    struct Gadget *gl = NULL, *prev;
-    struct NewGadget ng;
     struct Window *w = NULL;
-    static const char *dayl[7];
-    static char *fulldayl[9];
-    char oldname[32], num[4][16], timestr[8];
-    UWORD pad = 4, rh = g->fh + 6, ww = 640, iw, colw, colr, lx, rx, y, yl, yr, lbl, rlbl, bh = g->fh + 4;
-    static const LONG llabels[] = { MSG_ED_NAME, MSG_ED_DEST, MSG_ED_MAXKB, MSG_ED_XPK, MSG_ED_SPLIT };
-    static const LONG rlabels[] = { MSG_ED_TIME, MSG_ED_FULLEVERY, MSG_ED_FULLDAY, MSG_ED_KEEP };
+    char oldname[32];
     BOOL saved = FALSE, done = FALSE;
     LONG i;
 
     if (!e || !j) goto out;
+    e->g = g;
     if (name) { if (!job_load_named(j, name)) { tell(g->win, GS(MSG_ERR_LOADJOB)); goto out; } }
     else job_init(j);
     ab_strlcpy(oldname, name ? name : "", sizeof(oldname));
 
-    dayl[0] = GS(MSG_DAY_MON); dayl[1] = GS(MSG_DAY_TUE); dayl[2] = GS(MSG_DAY_WED); dayl[3] = GS(MSG_DAY_THU);
-    dayl[4] = GS(MSG_DAY_FRI); dayl[5] = GS(MSG_DAY_SAT); dayl[6] = GS(MSG_DAY_SUN);
-    fulldayl[0] = GS(MSG_FULLDAY_ANY);
-    for (i = 0; i < 7; i++) fulldayl[i + 1] = (char *)dayl[i];
-    fulldayl[8] = NULL;
+    e->fulldayl[0] = (char *)GS(MSG_FULLDAY_ANY);
+    for (i = 0; i < 7; i++) e->fulldayl[i + 1] = (char *)GS(ed_chks[EC_DAY0 + i].label);
+    e->pagel[0] = (char *)GS(MSG_ED_PAGE1); e->pagel[1] = (char *)GS(MSG_ED_PAGE2);
+    e->pagel[2] = (char *)GS(MSG_ED_PAGE3); e->pagel[3] = (char *)GS(MSG_ED_PAGE4);
     e->xpklabels[0] = GS(MSG_XPK_NONE);
     e->nxpk = xpk_methods(e->xpknames, 40);
     {
@@ -635,133 +1044,39 @@ static BOOL edit_job(struct Gui *g, const char *name)
         e->xpklabels[e->nxpk + 1] = NULL;
     }
     ed_srcs(e, j);
+    ed_load(e, j);
     e->onsrc = j->nsrc;
     memcpy(e->osrc, j->src, sizeof(e->osrc));
 
-    iw = ww - g->bor_l - g->bor_r;
-    colw = (UWORD)((iw - pad * 3) * 46 / 100);         /* the right column gets more */
-    colr = (UWORD)(iw - pad * 3 - colw);
-    lx = g->bor_l + pad;
-    rx = lx + colw + pad;
-    lbl = labelw(g, llabels, 5);
-    rlbl = labelw(g, rlabels, 4);
-    if (!CreateContext(&gl)) goto out;
-    prev = gl;
-    memset(&ng, 0, sizeof(ng));
-    ng.ng_VisualInfo = g->vi;
-    ng.ng_TextAttr = g->scr->Font;
-
-    /* left column */
-    y = g->bor_t + pad;
-    ng.ng_Height = rh;
-    ng.ng_LeftEdge = lx + lbl; ng.ng_TopEdge = y; ng.ng_Width = colw - lbl;
-    prev = e->name = mk(prev, &ng, STRING_KIND, GS(MSG_ED_NAME), EID_NAME, PLACETEXT_LEFT, GTST_String, (IPTR)j->name, GTST_MaxChars, 30);
-    y += rh + pad;
-    ng.ng_TopEdge = y; ng.ng_Width = colw - lbl - 8 * g->cw - pad;
-    prev = e->dest = mk(prev, &ng, STRING_KIND, GS(MSG_ED_DEST), EID_DEST, PLACETEXT_LEFT, GTST_String, (IPTR)j->dest, GTST_MaxChars, 255);
-    ng.ng_LeftEdge = lx + colw - 8 * g->cw; ng.ng_Width = 8 * g->cw;
-    prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_PICK), EID_DESTPICK, PLACETEXT_IN, 0, 0, 0, 0);
-    y += rh + pad + g->fh + 2;
-    ng.ng_LeftEdge = lx; ng.ng_TopEdge = y; ng.ng_Width = colw; ng.ng_Height = 4 * (g->fh + 1) + 4;
-    prev = e->srcl = mk(prev, &ng, LISTVIEW_KIND, GS(MSG_ED_SOURCES), EID_SRCLIST, PLACETEXT_ABOVE, GTLV_Labels, (IPTR)&e->srcs, GTLV_ReadOnly, TRUE);
-    y += ng.ng_Height + pad;
-    ng.ng_TopEdge = y; ng.ng_Height = bh; ng.ng_Width = colw; ng.ng_LeftEdge = lx;
-    prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_CHOOSE), EID_SELECT, PLACETEXT_IN, 0, 0, 0, 0);
-    y += bh + pad;
-    snprintf(num[0], sizeof(num[0]), "%lu", j->maxkb);
-    ng.ng_Height = rh; ng.ng_LeftEdge = lx + lbl; ng.ng_Width = colw - lbl; ng.ng_TopEdge = y;
-    prev = e->maxkb = mk(prev, &ng, STRING_KIND, GS(MSG_ED_MAXKB), EID_MAXKB, PLACETEXT_LEFT, GTST_String, (IPTR)num[0], GTST_MaxChars, 10);
-    y += rh + pad;
-    {
-        LONG act = 0;
-        for (i = 0; i < e->nxpk; i++) if (!ab_stricmp(e->xpknames[i], j->xpk)) act = i + 1;
-        ng.ng_TopEdge = y; ng.ng_Height = bh;
-        prev = e->xpk = mk(prev, &ng, CYCLE_KIND, GS(MSG_ED_XPK), EID_XPK, PLACETEXT_LEFT, GTCY_Labels, (IPTR)e->xpklabels, GTCY_Active, (IPTR)act);
-    }
-    y += bh + pad;
-    snprintf(num[1], sizeof(num[1]), "%lu", j->splitmb);
-    ng.ng_TopEdge = y; ng.ng_Height = rh;
-    prev = e->split = mk(prev, &ng, STRING_KIND, GS(MSG_ED_SPLIT), EID_SPLIT, PLACETEXT_LEFT, GTST_String, (IPTR)num[1], GTST_MaxChars, 5);
-    y += rh + pad;
-    ng.ng_LeftEdge = lx; ng.ng_TopEdge = y; ng.ng_Width = 26; ng.ng_Height = g->fh + 3;
-    prev = e->check = mk(prev, &ng, CHECKBOX_KIND, GS(MSG_ED_CHECK), EID_CHECK, PLACETEXT_RIGHT, GTCB_Checked, j->check, 0, 0);
-    yl = y + g->fh + 3 + pad;
-
-    /* right column */
-    y = g->bor_t + pad;
-    ng.ng_LeftEdge = rx; ng.ng_TopEdge = y; ng.ng_Width = 26; ng.ng_Height = g->fh + 3;
-    prev = e->sched = mk(prev, &ng, CHECKBOX_KIND, GS(MSG_ED_SCHED), EID_SCHED, PLACETEXT_RIGHT, GTCB_Checked, j->sched, 0, 0);
-    y += g->fh + 3 + pad;
-    snprintf(timestr, sizeof(timestr), "%02lu:%02lu", (ULONG)(j->time / 60), (ULONG)(j->time % 60));
-    ng.ng_LeftEdge = rx + rlbl; ng.ng_TopEdge = y; ng.ng_Width = 8 * g->cw; ng.ng_Height = rh;
-    prev = e->time = mk(prev, &ng, STRING_KIND, GS(MSG_ED_TIME), EID_TIME, PLACETEXT_LEFT, GTST_String, (IPTR)timestr, GTST_MaxChars, 5);
-    y += rh + pad;
-    {
-        UWORD dw = colr / 4;
-        for (i = 0; i < 7; i++) {
-            ng.ng_LeftEdge = rx + (i % 4) * dw; ng.ng_TopEdge = y + (i / 4) * (g->fh + 3 + pad);
-            ng.ng_Width = 26; ng.ng_Height = g->fh + 3;
-            prev = e->day[i] = mk(prev, &ng, CHECKBOX_KIND, dayl[i], (UWORD)(EID_DAY0 + i), PLACETEXT_RIGHT,
-                                  GTCB_Checked, (j->days & (1 << ((i + 1) % 7))) != 0, 0, 0);
-        }
-        y += 2 * (g->fh + 3 + pad);
-    }
-    snprintf(num[2], sizeof(num[2]), "%lu", (ULONG)j->fullevery);
-    ng.ng_LeftEdge = rx + rlbl; ng.ng_TopEdge = y; ng.ng_Width = 8 * g->cw; ng.ng_Height = rh;
-    prev = e->fullevery = mk(prev, &ng, STRING_KIND, GS(MSG_ED_FULLEVERY), EID_FULLEVERY, PLACETEXT_LEFT, GTST_String, (IPTR)num[2], GTST_MaxChars, 4);
-    y += rh + pad;
-    ng.ng_TopEdge = y; ng.ng_Width = colr - rlbl; ng.ng_Height = bh;
-    prev = e->fullday = mk(prev, &ng, CYCLE_KIND, GS(MSG_ED_FULLDAY), EID_FULLDAY, PLACETEXT_LEFT, GTCY_Labels, (IPTR)fulldayl,
-                           GTCY_Active, (IPTR)(j->fullday < 0 ? 0 : j->fullday == 0 ? 7 : j->fullday));
-    y += bh + pad;
-    snprintf(num[3], sizeof(num[3]), "%lu", (ULONG)j->keepfull);
-    ng.ng_TopEdge = y; ng.ng_Width = 8 * g->cw; ng.ng_Height = rh;
-    prev = e->keep = mk(prev, &ng, STRING_KIND, GS(MSG_ED_KEEP), EID_KEEP, PLACETEXT_LEFT, GTST_String, (IPTR)num[3], GTST_MaxChars, 4);
-    y += rh + pad;
-    ng.ng_LeftEdge = rx; ng.ng_TopEdge = y; ng.ng_Width = 26; ng.ng_Height = g->fh + 3;
-    prev = e->catchup = mk(prev, &ng, CHECKBOX_KIND, GS(MSG_ED_CATCHUP), EID_CATCHUP, PLACETEXT_RIGHT, GTCB_Checked, j->catchup, 0, 0);
-    y += g->fh + 3 + pad + g->fh + 2;
-    /* the skip list, its label above it: ".lha, .jpg, #?.bak" */
-    ng.ng_LeftEdge = rx; ng.ng_TopEdge = y; ng.ng_Width = colr; ng.ng_Height = rh;
-    prev = e->skip = mk(prev, &ng, STRING_KIND, GS(MSG_ED_SKIP), EID_PATTERN, PLACETEXT_ABOVE, GTST_String, (IPTR)j->skip, GTST_MaxChars, 255);
-    yr = y + rh + pad;
-    y = (yl > yr ? yl : yr) + pad;
-    {
-        /* the job's scripts, the whole width: %j job, %t type, %r result (docs/FORMAT.md 6) */
-        static const LONG slabels[] = { MSG_ED_BEFORE, MSG_ED_AFTER };
-        UWORD sl = labelw(g, slabels, 2);
-        ng.ng_LeftEdge = lx + sl; ng.ng_TopEdge = y; ng.ng_Width = iw - 2 * pad - sl; ng.ng_Height = rh;
-        prev = e->before = mk(prev, &ng, STRING_KIND, GS(MSG_ED_BEFORE), EID_BEFORE, PLACETEXT_LEFT, GTST_String, (IPTR)j->before, GTST_MaxChars, 255);
-        y += rh + pad;
-        ng.ng_TopEdge = y;
-        prev = e->after = mk(prev, &ng, STRING_KIND, GS(MSG_ED_AFTER), EID_AFTER, PLACETEXT_LEFT, GTST_String, (IPTR)j->after, GTST_MaxChars, 255);
-        y += rh + pad;
-        ng.ng_LeftEdge = lx + sl; ng.ng_TopEdge = y; ng.ng_Width = 26; ng.ng_Height = g->fh + 3;
-        prev = e->afteralways = mk(prev, &ng, CHECKBOX_KIND, GS(MSG_ED_AFTERALWAYS), EID_AFTERALWAYS, PLACETEXT_RIGHT,
-                                   GTCB_Checked, j->afteralways, 0, 0);
-        y += g->fh + 3 + pad * 2;
-    }
-    ng.ng_TopEdge = y; ng.ng_Height = bh; ng.ng_Width = 12 * g->cw;
-    ng.ng_LeftEdge = lx;                               prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_SAVE), EID_SAVE, PLACETEXT_IN, 0, 0, 0, 0);
-    ng.ng_LeftEdge = lx + iw - 2 * pad - 12 * g->cw;  prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_CANCEL), EID_CANCEL, PLACETEXT_IN, 0, 0, 0, 0);
-    y += bh + pad;
-    if (!prev) goto out;
-    w = open_win(g, name ? GS(MSG_TITLE_EDIT) : GS(MSG_TITLE_NEW), ww, (UWORD)(y + g->bor_b), gl);
-    if (!w) goto out;
+    w = ed_open(e, name ? GS(MSG_TITLE_EDIT) : GS(MSG_TITLE_NEW));
+    if (!w || !ed_layout(e, w, &done)) goto out;
     while (!done) {
         struct IntuiMessage *m;
         WaitPort(w->UserPort);
         while (!done && (m = GT_GetIMsg(w->UserPort)) != NULL) {
             ULONG cls = m->Class;
+            UWORD code = m->Code;
             struct Gadget *gad = (struct Gadget *)m->IAddress;
             GT_ReplyIMsg(m);
             if (cls == IDCMP_CLOSEWINDOW) { done = TRUE; break; }
             if (cls == IDCMP_REFRESHWINDOW) { GT_BeginRefresh(w); GT_EndRefresh(w, TRUE); continue; }
+            if (cls == IDCMP_NEWSIZE) {
+                g->ed_w = w->Width; g->ed_h = w->Height;
+                ed_layout(e, w, &done);
+                continue;
+            }
             if (cls != IDCMP_GADGETUP) continue;
             switch (gad->GadgetID) {
+            case EID_PAGE: {
+                UWORD was = e->page;
+                e->page = code < ED_PAGES ? code : 0;
+                if (!ed_layout(e, w, &done)) e->page = was;
+                break;
+            }
             case EID_DESTPICK: {
                 char p[256];
-                if (pick_drawer(g, GS(MSG_ASL_DEST), gad_string(e->dest), p, sizeof(p))) tag_set(e->dest, w, GTST_String, (IPTR)p);
+                if (pick_drawer(g, GS(MSG_ASL_DEST), gad_string(e->gd.str[ES_DEST]), p, sizeof(p)))
+                    tag_set(e->gd.str[ES_DEST], w, GTST_String, (IPTR)p);
                 break;
             }
             case EID_SELECT: {
@@ -769,12 +1084,16 @@ static BOOL edit_job(struct Gui *g, const char *name)
                 tree_env(g, &te);
                 ed_filters(e, j, w);
                 if (seltree_job(&te, j)) ed_refresh_srcs(e, j, w);
-                drain(w);
                 break;
             }
             case EID_SAVE: {
                 char err[160];
-                if (!ed_read(e, j, w, err, sizeof(err))) { tell(w, err); break; }
+                UWORD page;
+                if (!ed_read(e, j, w, err, sizeof(err), &page)) {
+                    tell(w, err);
+                    if (e->paged && page != e->page) { e->page = page; ed_layout(e, w, &done); }
+                    break;
+                }
                 if (ab_stricmp(oldname, j->name)) {
                     char p[AB_PATHLEN];
                     job_path(j->name, p, sizeof(p));
@@ -794,7 +1113,7 @@ static BOOL edit_job(struct Gui *g, const char *name)
     }
 out:
     if (w) CloseWindow(w);
-    if (gl) FreeGadgets(gl);
+    if (e && e->gd.list) FreeGadgets(e->gd.list);
     if (j) { if (saved) fill_jobs(g, j->name); job_free(j); FreeVec(j); }
     if (e) FreeVec(e);
     drain(g->win);
@@ -809,36 +1128,50 @@ out:
 static LONG choose_backup(struct Gui *g, char (*path)[FOUND_PATHLEN], LONG n)
 {
     struct Node *nodes = (struct Node *)AllocVec(sizeof(struct Node) * (ULONG)n, MEMF_PUBLIC | MEMF_CLEAR);
-    struct Gadget *gl = NULL, *prev, *g_list;
-    struct NewGadget ng;
-    struct Window *w = NULL;
+    struct Gadget *gl = NULL;
+    struct Window *w;
     struct List l;
-    UWORD pad = 4, bh = g->fh + 4, ww = g->win_w < 500 ? g->win_w : 500, lh = 8 * (g->fh + 1) + 4, y;
+    WORD pad = 4, bh = g->fh + 4, ww, wh, lw = 0, lh = 0;
+    WORD bw = (WORD)(wmax(textw(g, GS(MSG_BTN_OPENBAK)), textw(g, GS(MSG_BTN_CANCEL))) + 6 * g->cw);
     LONG i, cur = 0, res = -1;
     BOOL done = FALSE;
 
     if (!nodes) return -1;
     init_list(&l);
     for (i = 0; i < n; i++) { nodes[i].ln_Name = path[i]; AddTail(&l, &nodes[i]); }
-    if (!CreateContext(&gl)) goto out;
-    memset(&ng, 0, sizeof(ng));
-    ng.ng_VisualInfo = g->vi;
-    ng.ng_TextAttr = g->scr->Font;
-    y = g->bor_t + pad;
-    ng.ng_LeftEdge = g->bor_l + pad; ng.ng_TopEdge = y;
-    ng.ng_Width = ww - g->bor_l - g->bor_r - 2 * pad; ng.ng_Height = lh;
-    prev = g_list = mk(gl, &ng, LISTVIEW_KIND, NULL, FID_LIST, 0, GTLV_Labels, (IPTR)&l, GTLV_ShowSelected, 0);
-    y += lh + pad;
-    ng.ng_TopEdge = y; ng.ng_Height = bh; ng.ng_Width = 14 * g->cw;
-    prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_OPENBAK), FID_OPEN, PLACETEXT_IN, 0, 0, 0, 0);
-    ng.ng_LeftEdge = ww - g->bor_r - pad - ng.ng_Width;
-    prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_CANCEL), FID_CANCEL, PLACETEXT_IN, 0, 0, 0, 0);
-    if (!prev) goto out;
-    w = open_win(g, GS(MSG_FIND_FOUND), ww, (UWORD)(y + bh + pad + g->bor_b), gl);
+    ww = wmax(500, 50 * g->cw);
+    wh = (WORD)(g->bor_t + wmax(g->bor_b, 10) + 3 * pad + 8 * (g->fh + 1) + 4 + bh);
+    if (g->fd_w) { ww = g->fd_w; wh = g->fd_h; }
+    w = open_win_size(g, GS(MSG_FIND_FOUND), ww, wh);
     if (!w) goto out;
-    tag_set(g_list, w, GTLV_Selected, 0);
+    set_limits(w, (WORD)(2 * bw + 3 * pad), (WORD)(3 * pad + 3 * (g->fh + 1) + 4 + bh));
     while (!done) {
         struct IntuiMessage *m;
+        if (w->Width != lw || w->Height != lh) {          /* new, or resized */
+            struct Gadget *ngl = NULL, *p, *list;
+            struct NewGadget ng;
+            WORD x = (WORD)(w->BorderLeft + pad), y = (WORD)(w->BorderTop + pad), cw, h;
+            lw = w->Width; lh = w->Height;
+            cw = (WORD)(lw - w->BorderLeft - w->BorderRight - 2 * pad);
+            h = (WORD)(lh - w->BorderTop - w->BorderBottom - 3 * pad - bh);
+            p = CreateContext(&ngl);
+            memset(&ng, 0, sizeof(ng));
+            ng.ng_VisualInfo = g->vi;
+            ng.ng_TextAttr = g->font;
+            p = list = mkat(p, &ng, LISTVIEW_KIND, NULL, FID_LIST, 0, x, y, cw, h, GTLV_Labels, (IPTR)&l, GTLV_ShowSelected, 0);
+            y += h + pad;
+            p = mkat(p, &ng, BUTTON_KIND, GS(MSG_BTN_OPENBAK), FID_OPEN, PLACETEXT_IN, x, y, bw, bh, 0, 0, 0, 0);
+            p = mkat(p, &ng, BUTTON_KIND, GS(MSG_BTN_CANCEL), FID_CANCEL, PLACETEXT_IN, x + cw - bw, y, bw, bh, 0, 0, 0, 0);
+            if (!p) {                                     /* out of memory */
+                if (ngl) FreeGadgets(ngl);
+                if (!gl) break;
+            } else {
+                if (swap_gads(w, gl, ngl, 0) & SEEN_CLOSE) done = TRUE;
+                gl = ngl;
+                tag_set(list, w, GTLV_Selected, (IPTR)cur);
+                if (done) break;
+            }
+        }
         WaitPort(w->UserPort);
         while (!done && (m = GT_GetIMsg(w->UserPort)) != NULL) {
             ULONG cls = m->Class;
@@ -847,6 +1180,7 @@ static LONG choose_backup(struct Gui *g, char (*path)[FOUND_PATHLEN], LONG n)
             GT_ReplyIMsg(m);
             if (cls == IDCMP_CLOSEWINDOW) done = TRUE;
             else if (cls == IDCMP_REFRESHWINDOW) { GT_BeginRefresh(w); GT_EndRefresh(w, TRUE); }
+            else if (cls == IDCMP_NEWSIZE) { g->fd_w = w->Width; g->fd_h = w->Height; break; }
             else if (cls == IDCMP_GADGETUP) {
                 if (gad->GadgetID == FID_LIST) cur = code;
                 else if (gad->GadgetID == FID_OPEN) { res = cur; done = TRUE; }
@@ -894,6 +1228,124 @@ static BOOL find_backup(struct Gui *g, struct Window *win, char *jobdir, ULONG s
     return ok;
 }
 
+/* The restore window's gadgets, made anew when it is resized. */
+struct Rest {
+    struct Gui    *g;
+    struct Window *w;
+    struct Gadget *gl, *bak, *target, *to, *ow, *info, *check, *rest, *stp, *files, *other;
+    UWORD          win_w, win_h;           /* the size they were made for */
+    WORD           bar_x, bar_y, bar_w;    /* the progress bar */
+    struct List   *bl;
+    LONG           cur, targetv, owv;
+    char           tov[256], infotext[160];
+    char          *targetl[3], *owl[4];
+};
+
+static const LONG rest_labels[] = { MSG_RESTORE_TARGET, MSG_RESTORE_TO, MSG_RESTORE_OVERWRITE };
+static const LONG rest_btns[] = { MSG_BTN_CHECK, MSG_BTN_DORESTORE, MSG_BTN_STOP, MSG_BTN_CLOSE };
+
+/* the space it needs inside the borders, with a list of `rows` lines */
+static void rest_need(struct Gui *g, WORD pad, WORD rows, WORD *w, WORD *h)
+{
+    WORD bh = g->fh + 4, rh = g->fh + 6;
+    *w = (WORD)(4 * (labelw(g, rest_btns, 4) + 4) + 3 * pad);
+    *w = wmax(*w, labelw(g, rest_labels, 3) + 22 * g->cw + textw(g, GS(MSG_BTN_PICK)) + 2 * g->cw + pad);
+    *w = wmax(*w, textw(g, GS(MSG_BTN_FILES)) + textw(g, GS(MSG_BTN_OTHERBAK)) + 4 * g->cw + pad);
+    *w += 2 * pad;
+    *h = (WORD)(pad + g->fh + 2 + rows * (g->fh + 1) + 4 + pad + 6 * (bh + pad) + rh + pad);
+}
+
+static void rest_bar(struct Rest *r)
+{
+    struct Gui *g = r->g;
+    prog_bar(r->w, r->bar_x, r->bar_y, r->bar_w, (WORD)g->fh, (WORD)g->baseline, g->permille, g->pfile);
+}
+
+/* what the progress and busy() need to know of the gadgets */
+static void rest_busygads(struct Rest *r)
+{
+    struct Gui *g = r->g;
+    g->busyinfo = r->info;
+    g->busygads[0] = r->stp; g->busygads[1] = r->check; g->busygads[2] = r->rest; g->busygads[3] = r->files; g->busygads[4] = r->other;
+}
+
+/* Make the gadgets for the window's present size, unless they are.  Any
+ * extra height goes to the list.  Returns swap_gads' SEEN_ bits. */
+static ULONG rest_fit(struct Rest *r)
+{
+    struct Gui *g = r->g;
+    struct Window *w = r->w;
+    struct Rest n = *r;
+    struct Gadget *p;
+    struct NewGadget ng;
+    WORD bh = g->fh + 4, rh = g->fh + 6, pad, nw, nh, iw, ih, x, y, cw, lbl, listh, b, off = g->busy;
+    ULONG seen;
+
+    if (w->Width == r->win_w && w->Height == r->win_h) return 0;
+    r->win_w = n.win_w = w->Width; r->win_h = n.win_h = w->Height;
+    if (r->gl) {
+        n.targetv = r->targetv = gad_cycle(r->target, w);
+        n.owv = r->owv = gad_cycle(r->ow, w);
+        ab_strlcpy(r->tov, gad_string(r->to), sizeof(r->tov));
+    }
+    iw = (WORD)(w->Width - w->BorderLeft - w->BorderRight);
+    ih = (WORD)(w->Height - w->BorderTop - w->BorderBottom);
+    for (pad = g->fh >= 12 ? 6 : 4; ; pad -= 2) {
+        rest_need(g, pad, 3, &nw, &nh);
+        if (pad == 2 || (nw <= iw && nh <= ih)) break;
+    }
+    listh = (WORD)(3 * (g->fh + 1) + 4 + wmax(ih - nh, 0));
+    x = (WORD)(w->BorderLeft + pad);
+    cw = (WORD)(iw - 2 * pad);
+    lbl = labelw(g, rest_labels, 3);
+    n.gl = NULL;
+    p = CreateContext(&n.gl);
+    memset(&ng, 0, sizeof(ng));
+    ng.ng_VisualInfo = g->vi;
+    ng.ng_TextAttr = g->font;
+    y = (WORD)(w->BorderTop + pad + g->fh + 2);
+    p = n.bak = mkat(p, &ng, LISTVIEW_KIND, GS(MSG_RESTORE_BACKUPS), RID_BACKUPS, PLACETEXT_ABOVE, x, y, cw, listh,
+                     GTLV_Labels, (IPTR)r->bl, GTLV_ShowSelected, 0);
+    y += listh + pad;
+    p = n.info = mkat(p, &ng, TEXT_KIND, NULL, 0, 0, x, y, cw, bh,
+                      GTTX_Text, (IPTR)(g->busy ? g->ptext : r->infotext), GTTX_Border, TRUE);
+    y += bh + pad;
+    n.bar_x = x; n.bar_y = y; n.bar_w = cw;           /* as high as a button */
+    y += bh + pad;
+    b = (WORD)(textw(g, GS(MSG_BTN_FILES)) + 2 * g->cw);
+    p = n.files = mkat(p, &ng, BUTTON_KIND, GS(MSG_BTN_FILES), RID_FILES, PLACETEXT_IN, x, y, b, bh, GA_Disabled, off, 0, 0);
+    b = (WORD)(textw(g, GS(MSG_BTN_OTHERBAK)) + 2 * g->cw);
+    p = n.other = mkat(p, &ng, BUTTON_KIND, GS(MSG_BTN_OTHERBAK), RID_OTHER, PLACETEXT_IN, x + cw - b, y, b, bh, GA_Disabled, off, 0, 0);
+    y += bh + pad;
+    p = n.target = mkat(p, &ng, CYCLE_KIND, GS(MSG_RESTORE_TARGET), RID_TARGET, PLACETEXT_LEFT, x + lbl, y, 22 * g->cw, bh,
+                        GTCY_Labels, (IPTR)r->targetl, GTCY_Active, r->targetv);
+    y += bh + pad;
+    b = (WORD)(textw(g, GS(MSG_BTN_PICK)) + 2 * g->cw);
+    p = n.to = mkat(p, &ng, STRING_KIND, GS(MSG_RESTORE_TO), RID_TO, PLACETEXT_LEFT, x + lbl, y, cw - lbl - b - pad, rh,
+                    GTST_String, (IPTR)r->tov, GTST_MaxChars, 255);
+    p = mkat(p, &ng, BUTTON_KIND, GS(MSG_BTN_PICK), RID_TOPICK, PLACETEXT_IN, x + cw - b, y + 1, b, bh, 0, 0, 0, 0);
+    y += rh + pad;
+    p = n.ow = mkat(p, &ng, CYCLE_KIND, GS(MSG_RESTORE_OVERWRITE), RID_OVERWRITE, PLACETEXT_LEFT, x + lbl, y, 22 * g->cw, bh,
+                    GTCY_Labels, (IPTR)r->owl, GTCY_Active, r->owv);
+    y += bh + pad;
+    b = (WORD)((cw - 3 * pad) / 4);
+    p = n.check = mkat(p, &ng, BUTTON_KIND, GS(MSG_BTN_CHECK), RID_CHECK, PLACETEXT_IN, x, y, b, bh, GA_Disabled, off, 0, 0);
+    p = n.rest = mkat(p, &ng, BUTTON_KIND, GS(MSG_BTN_DORESTORE), RID_RESTORE, PLACETEXT_IN, x + b + pad, y, b, bh, GA_Disabled, off, 0, 0);
+    p = n.stp = mkat(p, &ng, BUTTON_KIND, GS(MSG_BTN_STOP), RID_STOP, PLACETEXT_IN, x + 2 * (b + pad), y, b, bh, GA_Disabled, !off, 0, 0);
+    p = mkat(p, &ng, BUTTON_KIND, GS(MSG_BTN_CLOSE), RID_CLOSE, PLACETEXT_IN, x + cw - b, y, b, bh, 0, 0, 0, 0);
+    if (!p) {                                      /* out of memory: keep the old ones */
+        if (n.gl) FreeGadgets(n.gl);
+        return 0;
+    }
+    seen = swap_gads(w, r->gl, n.gl, RID_STOP);
+    ab_strlcpy(n.tov, r->tov, sizeof(n.tov));
+    *r = n;
+    if (g->busy) rest_busygads(r);
+    tag_set(r->bak, w, GTLV_Selected, (IPTR)r->cur);
+    rest_bar(r);
+    return seen;
+}
+
 /* The backups of a job of this installation (jobname), or those in a job
  * directory (fromdir, the job settings are not needed).  TRUE: the user
  * chose another job directory, now in fromdir (AB_PATHLEN bytes). */
@@ -907,17 +1359,14 @@ static BOOL restore_window(struct Gui *g, const char *jobname, char *fromdir)
     struct List bl;
     struct Node *bn = NULL;
     char (*bt)[80] = NULL;
-    struct Gadget *gl = NULL, *prev, *g_bak, *g_target, *g_to, *g_ow, *g_info, *g_check, *g_rest, *g_stp, *g_files, *g_other;
-    struct NewGadget ng;
+    struct Rest *r = (struct Rest *)AllocVec(sizeof(struct Rest), MEMF_PUBLIC | MEMF_CLEAR);
     struct Window *w = NULL;
-    static char *targetl[3], *owl[4];
-    char infotext[160], title[80];          /* Intuition keeps the title pointer: must outlive w */
-    UWORD pad = 4, bh = g->fh + 4, rh = g->fh + 6, ww = 620, iw, x0, y, lvh, lbl;
-    static const LONG rlabels[] = { MSG_RESTORE_TARGET, MSG_RESTORE_TO, MSG_RESTORE_OVERWRITE };
-    LONG cur = -1, i;
+    char title[80];          /* Intuition keeps the title pointer: must outlive w */
+    WORD bx = (WORD)(g->bor_l + g->bor_r), by = (WORD)(g->bor_t + wmax(g->bor_b, 10)), nw, nh, pad;
+    LONG i;
     BOOL done = FALSE, listed = FALSE, def_include = TRUE;
 
-    if (!j || !rules || !jobdir) goto out;
+    if (!j || !rules || !jobdir || !r) goto out;
     catpath = jobdir + AB_PATHLEN;
     if (jobname) {
         if (!job_load_named(j, jobname)) { tell(g->win, GS(MSG_ERR_LOADJOB)); goto out; }
@@ -952,61 +1401,36 @@ static BOOL restore_window(struct Gui *g, const char *jobname, char *fromdir)
         bn[k].ln_Name = bt[k];
         AddTail(&bl, &bn[k]);
     }
-    targetl[0] = GS(MSG_TARGET_ORIGINAL); targetl[1] = GS(MSG_TARGET_DIR); targetl[2] = NULL;
-    owl[0] = GS(MSG_OW_NEVER); owl[1] = GS(MSG_OW_OLDER); owl[2] = GS(MSG_OW_ALWAYS); owl[3] = NULL;
-    snprintf(infotext, sizeof(infotext), "%s", GS(MSG_RESTORE_PICK));
+    r->g = g;
+    r->bl = &bl;
+    r->targetl[0] = GS(MSG_TARGET_ORIGINAL); r->targetl[1] = GS(MSG_TARGET_DIR);
+    r->owl[0] = GS(MSG_OW_NEVER); r->owl[1] = GS(MSG_OW_OLDER); r->owl[2] = GS(MSG_OW_ALWAYS);
+    r->targetv = 1;
+    ab_strlcpy(r->tov, "RAM:Restored", sizeof(r->tov));
+    snprintf(r->infotext, sizeof(r->infotext), "%s", GS(MSG_RESTORE_PICK));
 
-    iw = ww - g->bor_l - g->bor_r;
-    x0 = g->bor_l + pad;
-    lbl = labelw(g, rlabels, 3);
-    lvh = 8 * (g->fh + 1) + 4;
-    if (!CreateContext(&gl)) goto out;
-    prev = gl;
-    memset(&ng, 0, sizeof(ng));
-    ng.ng_VisualInfo = g->vi;
-    ng.ng_TextAttr = g->scr->Font;
-    y = g->bor_t + pad + g->fh + 2;
-    ng.ng_LeftEdge = x0; ng.ng_TopEdge = y; ng.ng_Width = iw - 2 * pad; ng.ng_Height = lvh;
-    prev = g_bak = mk(prev, &ng, LISTVIEW_KIND, GS(MSG_RESTORE_BACKUPS), RID_BACKUPS, PLACETEXT_ABOVE, GTLV_Labels, (IPTR)&bl, GTLV_ShowSelected, 0);
-    y += lvh + pad;
-    ng.ng_TopEdge = y; ng.ng_Height = g->fh + 4;
-    prev = g_info = mk(prev, &ng, TEXT_KIND, NULL, 0, 0, GTTX_Text, (IPTR)infotext, GTTX_Border, TRUE);
-    y += g->fh + 4 + pad;
-    ng.ng_TopEdge = y; ng.ng_Height = bh; ng.ng_Width = 16 * g->cw;
-    prev = g_files = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_FILES), RID_FILES, PLACETEXT_IN, 0, 0, 0, 0);
-    ng.ng_Width = textw(g, GS(MSG_BTN_OTHERBAK)) + 2 * g->cw;
-    ng.ng_LeftEdge = x0 + iw - 2 * pad - ng.ng_Width;
-    prev = g_other = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_OTHERBAK), RID_OTHER, PLACETEXT_IN, 0, 0, 0, 0);
-    y += bh + pad;
-    ng.ng_LeftEdge = x0 + lbl; ng.ng_TopEdge = y; ng.ng_Width = 22 * g->cw;
-    prev = g_target = mk(prev, &ng, CYCLE_KIND, GS(MSG_RESTORE_TARGET), RID_TARGET, PLACETEXT_LEFT, GTCY_Labels, (IPTR)targetl, GTCY_Active, 1);
-    y += bh + pad;
-    ng.ng_TopEdge = y; ng.ng_Height = rh; ng.ng_Width = iw - 2 * pad - lbl - 8 * g->cw - pad;
-    prev = g_to = mk(prev, &ng, STRING_KIND, GS(MSG_RESTORE_TO), RID_TO, PLACETEXT_LEFT, GTST_String, (IPTR)"RAM:Restored", GTST_MaxChars, 255);
-    ng.ng_LeftEdge = x0 + iw - 2 * pad - 8 * g->cw; ng.ng_Width = 8 * g->cw; ng.ng_Height = bh;
-    prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_PICK), RID_TOPICK, PLACETEXT_IN, 0, 0, 0, 0);
-    y += rh + pad;
-    ng.ng_LeftEdge = x0 + lbl; ng.ng_TopEdge = y; ng.ng_Width = 22 * g->cw; ng.ng_Height = bh;
-    prev = g_ow = mk(prev, &ng, CYCLE_KIND, GS(MSG_RESTORE_OVERWRITE), RID_OVERWRITE, PLACETEXT_LEFT, GTCY_Labels, (IPTR)owl, GTCY_Active, 0);
-    y += bh + pad;
-    {
-        UWORD b4 = (iw - 5 * pad) / 4;
-        ng.ng_TopEdge = y; ng.ng_Width = b4;
-        ng.ng_LeftEdge = x0;            prev = g_check = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_CHECK), RID_CHECK, PLACETEXT_IN, 0, 0, 0, 0);
-        ng.ng_LeftEdge += b4 + pad;     prev = g_rest = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_DORESTORE), RID_RESTORE, PLACETEXT_IN, 0, 0, 0, 0);
-        ng.ng_LeftEdge += b4 + pad;     prev = g_stp = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_STOP), RID_STOP, PLACETEXT_IN, GA_Disabled, TRUE, 0, 0);
-        ng.ng_LeftEdge += b4 + pad;     prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_CLOSE), RID_CLOSE, PLACETEXT_IN, 0, 0, 0, 0);
-    }
-    y += bh + pad;
-    if (!prev) goto out;
     snprintf(title, sizeof(title), GS(MSG_TITLE_RESTORE), j->name);
-    w = open_win(g, title, ww, (UWORD)(y + g->bor_b), gl);
+    pad = g->fh >= 12 ? 6 : 4;
+    rest_need(g, pad, 8, &nw, &nh);
+    if (nh + by > g->scr->Height) rest_need(g, 2, 8, &nw, &nh);
+    nw = wmax(wmax(nw, 60 * g->cw) + bx, 620);
+    nh += by;
+    if (g->rs_w) { nw = g->rs_w; nh = g->rs_h; }
+    w = open_win_size(g, title, nw, nh);
     if (!w) goto out;
-    cur = 0;
-    tag_set(g_bak, w, GTLV_Selected, 0);
+    rest_need(g, 2, 3, &nw, &nh);
+    set_limits(w, nw, nh);
+    r->w = w;
+    if (g->tf || g->scr->RastPort.Font) SetFont(w->RPort, g->tf ? g->tf : g->scr->RastPort.Font);         /* the progress bar */
+    g->permille = -1;
+    draw_bar(g);
+    rest_fit(r);
+    if (!r->gl) goto out;
+    g->rest = r;
 
     while (!done) {
         struct IntuiMessage *m;
+        if (rest_fit(r) & SEEN_CLOSE) break;
         WaitPort(w->UserPort);
         while (!done && (m = GT_GetIMsg(w->UserPort)) != NULL) {
             ULONG cls = m->Class;
@@ -1014,38 +1438,39 @@ static BOOL restore_window(struct Gui *g, const char *jobname, char *fromdir)
             struct Gadget *gad = (struct Gadget *)m->IAddress;
             GT_ReplyIMsg(m);
             if (cls == IDCMP_CLOSEWINDOW) { done = TRUE; break; }
-            if (cls == IDCMP_REFRESHWINDOW) { GT_BeginRefresh(w); GT_EndRefresh(w, TRUE); continue; }
+            if (cls == IDCMP_REFRESHWINDOW) { GT_BeginRefresh(w); rest_bar(r); GT_EndRefresh(w, TRUE); continue; }
+            if (cls == IDCMP_NEWSIZE) { g->rs_w = w->Width; g->rs_h = w->Height; break; }      /* rest_fit() above */
             if (cls != IDCMP_GADGETUP) continue;
             switch (gad->GadgetID) {
             case RID_BACKUPS:
-                if (cur != code) {
-                    cur = code;
+                if (r->cur != code) {
+                    r->cur = code;
                     while (rules->nrules) job_remove_rule(rules, rules->rules[0].path);
                     def_include = TRUE;
                 }
                 break;
             case RID_FILES: {
-                LONG bi = l.n - 1 - cur;
+                LONG bi = l.n - 1 - r->cur;
                 CatHdr *h = (CatHdr *)mem_alloc(sizeof(CatHdr));
                 ULONG cnt;
-                if (!h || cur < 0) { if (h) mem_free(h); break; }
+                if (!h || r->cur < 0) { if (h) mem_free(h); break; }
                 repo_catpath(jobdir, &l.b[bi], catpath, AB_PATHLEN);
                 if (cat_peek(catpath, h, &cnt)) {
                     TreeEnv te;
                     tree_env(g, &te);
                     seltree_restore(&te, catpath, h, rules, &def_include);
                     drain(w);
-                    snprintf(infotext, sizeof(infotext), GS(def_include ? MSG_RESTORE_MARKED_ALL : MSG_RESTORE_MARKED), (LONG)rules->nrules);
-                    tag_set(g_info, w, GTTX_Text, (IPTR)infotext);
+                    snprintf(r->infotext, sizeof(r->infotext), GS(def_include ? MSG_RESTORE_MARKED_ALL : MSG_RESTORE_MARKED), (LONG)rules->nrules);
+                    tag_set(r->info, w, GTTX_Text, (IPTR)r->infotext);
                 }
                 mem_free(h);
                 break;
             }
             case RID_TOPICK: {
                 char p[256];
-                if (pick_drawer(g, GS(MSG_ASL_TARGET), gad_string(g_to), p, sizeof(p))) {
-                    tag_set(g_to, w, GTST_String, (IPTR)p);
-                    tag_set(g_target, w, GTCY_Active, 1);
+                if (pick_drawer(g, GS(MSG_ASL_TARGET), gad_string(r->to), p, sizeof(p))) {
+                    tag_set(r->to, w, GTST_String, (IPTR)p);
+                    tag_set(r->target, w, GTCY_Active, 1);
                 }
                 break;
             }
@@ -1053,10 +1478,10 @@ static BOOL restore_window(struct Gui *g, const char *jobname, char *fromdir)
             case RID_RESTORE: {
                 RestoreOpts o;
                 struct GRep gr;
-                LONG rc, bi = l.n - 1 - cur;
+                LONG rc, bi = l.n - 1 - r->cur;
                 char msg[200];
-                BOOL original = gad_cycle(g_target, w) == 0;
-                if (cur < 0) break;
+                BOOL original = gad_cycle(r->target, w) == 0;
+                if (r->cur < 0) break;
                 if (gad->GadgetID == RID_RESTORE && original) {
                     if (!ask(w, GS(MSG_ASK_ORIGINAL), GS(MSG_ASK_YESNO))) break;
                 }
@@ -1065,12 +1490,12 @@ static BOOL restore_window(struct Gui *g, const char *jobname, char *fromdir)
                 o.stamp = l.b[bi].stamp;
                 o.sel = rules;
                 o.sel_default = def_include;
-                o.to = original ? NULL : gad_string(g_to);
-                o.overwrite = gad_cycle(g_ow, w);
+                ab_strlcpy(r->tov, gad_string(r->to), sizeof(r->tov));       /* the gadget may be made anew meanwhile */
+                o.to = original ? NULL : r->tov;
+                o.overwrite = gad_cycle(r->ow, w);
                 o.check_only = gad->GadgetID == RID_CHECK;
                 grep_init(&gr, g);
-                g->busyinfo = g_info;
-                g->busygads[0] = g_stp; g->busygads[1] = g_check; g->busygads[2] = g_rest; g->busygads[3] = g_files; g->busygads[4] = g_other;
+                rest_busygads(r);
                 busy(g, w, TRUE);
                 rc = restore_run(&o, &gr.r);
                 busy(g, w, FALSE);
@@ -1081,8 +1506,8 @@ static BOOL restore_window(struct Gui *g, const char *jobname, char *fromdir)
                 else snprintf(msg, sizeof(msg), GS(rc == RETURN_OK ? MSG_DONE_OK : rc == RETURN_WARN ? MSG_DONE_WARN : MSG_DONE_ERR),
                               gr.r.warnings, gr.r.errors);
                 set_status(g, msg);
-                ab_strlcpy(infotext, msg, sizeof(infotext));
-                tag_set(g_info, w, GTTX_Text, (IPTR)infotext);
+                ab_strlcpy(r->infotext, msg, sizeof(r->infotext));
+                tag_set(r->info, w, GTTX_Text, (IPTR)r->infotext);
                 if (g->quit) done = TRUE;
                 else if (!o.check_only) tell(w, msg);
                 break;
@@ -1098,8 +1523,10 @@ static BOOL restore_window(struct Gui *g, const char *jobname, char *fromdir)
         }
     }
 out:
+    g->rest = NULL;
     if (w) CloseWindow(w);
-    if (gl) FreeGadgets(gl);
+    if (r && r->gl) FreeGadgets(r->gl);
+    if (r) FreeVec(r);
     if (bn) FreeVec(bn);
     if (bt) FreeVec(bt);
     if (listed) repo_free(&l);
@@ -1304,21 +1731,46 @@ static void log_add(struct List *l, LONG *n, const char *s, ULONG len, ULONG col
     }
 }
 
+/* the text as list lines of at most cols characters */
+static void log_wrap(struct List *l, LONG *n, const char *buf, LONG got, BOOL cut, ULONG cols)
+{
+    LONG i = 0;
+    init_list(l);
+    *n = 0;
+    if (cut) {                                            /* begin at a whole line */
+        while (i < got && buf[i] != '\n') i++;
+        i++;
+        log_add(l, n, GS(MSG_LOG_OLDER), strlen(GS(MSG_LOG_OLDER)), cols);
+    }
+    while (i < got) {
+        LONG e = i;
+        while (e < got && buf[e] != '\n') e++;
+        log_add(l, n, buf + i, (ULONG)(e - i), cols);
+        i = e + 1;
+    }
+}
+
+static void log_free(struct List *l)
+{
+    struct Node *nd, *nx;
+    for (nd = l->lh_Head; (nx = nd->ln_Succ) != NULL; nd = nx) FreeVec(nd);
+    init_list(l);
+}
+
 static void log_window(struct Gui *g, const char *jobname)
 {
     Job *j = (Job *)AllocVec(sizeof(Job), MEMF_PUBLIC | MEMF_CLEAR);
     char *path = (char *)AllocVec(AB_PATHLEN, MEMF_PUBLIC | MEMF_CLEAR), *buf = NULL, title[80];
-    struct List l;
-    struct Node *nd;
-    struct Gadget *gl = NULL, *prev, *g_list;
-    struct NewGadget ng;
+    struct List l[2];                                     /* the lines, and those for a new size */
+    struct Gadget *gl = NULL, *g_list = NULL;
     struct Window *w = NULL;
     PFile *f = NULL;
-    LONG size, got = 0, n = 0, start, i, vis;
-    UWORD pad = 4, bh = g->fh + 4, ww = g->win_w, wh = g->win_h, iw, lh;
+    LONG size, got = 0, n = 0, start, vis = 0;
+    WORD pad = 4, bh = g->fh + 4, lw = 0, lh = 0, bw = (WORD)(textw(g, GS(MSG_BTN_CLOSE)) + 6 * g->cw);
+    WORD which = 0;
     BOOL done = FALSE;
 
-    init_list(&l);
+    init_list(&l[0]); init_list(&l[1]);
     if (!j || !path) goto out;
     if (!job_load_named(j, jobname)) { tell(g->win, GS(MSG_ERR_LOADJOB)); goto out; }
     job_dir(j, path, AB_PATHLEN);
@@ -1332,42 +1784,54 @@ static void log_window(struct Gui *g, const char *jobname)
     buf = (char *)AllocVec((ULONG)(size - start) + 1, MEMF_PUBLIC);
     if (!buf || !pf_seek(f, start) || (got = pf_read(f, buf, size - start)) <= 0) { tell(g->win, GS(MSG_LOG_NONE)); goto out; }
 
-    iw = ww - g->bor_l - g->bor_r;
-    {
-        ULONG cols = (ULONG)((iw - 2 * pad - 28) / g->cw);
-        i = 0;
-        if (start > 0) {                                  /* begin at a whole line */
-            while (i < got && buf[i] != '\n') i++;
-            i++;
-            log_add(&l, &n, GS(MSG_LOG_OLDER), strlen(GS(MSG_LOG_OLDER)), cols);
-        }
-        while (i < got) {
-            LONG e = i;
-            while (e < got && buf[e] != '\n') e++;
-            log_add(&l, &n, buf + i, (ULONG)(e - i), cols);
-            i = e + 1;
-        }
-    }
-
-    if (!CreateContext(&gl)) goto out;
-    memset(&ng, 0, sizeof(ng));
-    ng.ng_VisualInfo = g->vi;
-    ng.ng_TextAttr = g->scr->Font;
-    lh = wh - g->bor_t - g->bor_b - 3 * pad - bh;
-    ng.ng_LeftEdge = g->bor_l + pad; ng.ng_TopEdge = g->bor_t + pad;
-    ng.ng_Width = iw - 2 * pad; ng.ng_Height = lh;
-    vis = (lh - 4) / (g->fh + 1);
-    prev = g_list = mk(gl, &ng, LISTVIEW_KIND, NULL, LID_LIST, 0, GTLV_Labels, (IPTR)&l, GTLV_ReadOnly, TRUE);
-    ng.ng_TopEdge = g->bor_t + 2 * pad + lh; ng.ng_Height = bh;
-    ng.ng_Width = 14 * g->cw; ng.ng_LeftEdge = ww - g->bor_r - pad - ng.ng_Width;
-    prev = mk(prev, &ng, BUTTON_KIND, GS(MSG_BTN_CLOSE), LID_CLOSE, PLACETEXT_IN, 0, 0, 0, 0);
-    if (!prev) goto out;
     snprintf(title, sizeof(title), GS(MSG_TITLE_LOG), jobname);
-    w = open_win(g, title, ww, wh, gl);
+    w = g->lg_w ? open_win_size(g, title, g->lg_w, g->lg_h) : open_win_size(g, title, g->win->Width, g->win->Height);
     if (!w) goto out;
-    tag_set(g_list, w, GTLV_Top, n > vis ? n - vis : 0);          /* the newest run */
+    set_limits(w, (WORD)wmax(30 * g->cw, bw + 2 * pad), (WORD)(3 * pad + bh + 3 * (g->fh + 1) + 4));
     while (!done) {
         struct IntuiMessage *m;
+        if (w->Width != lw || w->Height != lh) {          /* new, or resized: wrap the text anew */
+            struct Gadget *ngl = NULL, *p, *nlist;
+            struct NewGadget ng;
+            WORD iw = (WORD)(w->Width - w->BorderLeft - w->BorderRight), h;
+            LONG nn, nvis, top = 0;
+            lw = w->Width; lh = w->Height;
+            h = (WORD)(lh - w->BorderTop - w->BorderBottom - 3 * pad - bh);
+            log_wrap(&l[!which], &nn, buf, got, start > 0, (ULONG)(wmax(iw - 2 * pad - 28, g->cw) / g->cw));
+            p = CreateContext(&ngl);
+            memset(&ng, 0, sizeof(ng));
+            ng.ng_VisualInfo = g->vi;
+            ng.ng_TextAttr = g->font;
+            p = nlist = mkat(p, &ng, LISTVIEW_KIND, NULL, LID_LIST, 0, w->BorderLeft + pad, w->BorderTop + pad, iw - 2 * pad, h,
+                             GTLV_Labels, (IPTR)&l[!which], GTLV_ReadOnly, TRUE);
+            p = mkat(p, &ng, BUTTON_KIND, GS(MSG_BTN_CLOSE), LID_CLOSE, PLACETEXT_IN, w->BorderLeft + iw - pad - bw,
+                     w->BorderTop + 2 * pad + h, bw, bh, 0, 0, 0, 0);
+            if (!p) {                                     /* out of memory */
+                if (ngl) FreeGadgets(ngl);
+                log_free(&l[!which]);
+                if (!gl) break;
+            } else {
+                nvis = (h - 4) / (g->fh + 1);
+                if (g_list) {                             /* stay at about the same text */
+                    ULONG v = 0;
+                    struct TagItem t[2];
+                    t[0].ti_Tag = GTLV_Top; t[0].ti_Data = (IPTR)&v;
+                    t[1].ti_Tag = TAG_DONE; t[1].ti_Data = 0;
+                    GT_GetGadgetAttrsA(g_list, w, NULL, t);
+                    top = (LONG)v;
+                }
+                if (!g_list || top + vis >= n) top = nn;  /* the newest run */
+                else if (nn != n) top = (LONG)((ULONG)top * (ULONG)nn / (ULONG)n);
+                if (top > nn - nvis) top = nn > nvis ? nn - nvis : 0;
+                if (swap_gads(w, gl, ngl, 0) & SEEN_CLOSE) done = TRUE;
+                gl = ngl; g_list = nlist;
+                log_free(&l[which]);
+                which = !which;
+                n = nn; vis = nvis;
+                tag_set(g_list, w, GTLV_Top, (IPTR)top);
+                if (done) break;
+            }
+        }
         WaitPort(w->UserPort);
         while (!done && (m = GT_GetIMsg(w->UserPort)) != NULL) {
             ULONG cls = m->Class;
@@ -1375,13 +1839,14 @@ static void log_window(struct Gui *g, const char *jobname)
             GT_ReplyIMsg(m);
             if (cls == IDCMP_CLOSEWINDOW) done = TRUE;
             else if (cls == IDCMP_REFRESHWINDOW) { GT_BeginRefresh(w); GT_EndRefresh(w, TRUE); }
+            else if (cls == IDCMP_NEWSIZE) { g->lg_w = w->Width; g->lg_h = w->Height; break; }
             else if (cls == IDCMP_GADGETUP && gad->GadgetID == LID_CLOSE) done = TRUE;
         }
     }
 out:
     if (w) CloseWindow(w);
     if (gl) FreeGadgets(gl);
-    for (nd = l.lh_Head; nd->ln_Succ; ) { struct Node *nx = nd->ln_Succ; FreeVec(nd); nd = nx; }
+    log_free(&l[0]); log_free(&l[1]);
     if (f) pf_close(f);
     if (buf) FreeVec(buf);
     if (path) FreeVec(path);
@@ -1399,7 +1864,7 @@ static void about(struct Gui *g)
 static void handle(struct Gui *g, ULONG cls, UWORD code, struct Gadget *gad)
 {
     if (cls == IDCMP_CLOSEWINDOW) { g->quit = TRUE; return; }
-    if (cls == IDCMP_REFRESHWINDOW) { GT_BeginRefresh(g->win); draw_status(g); GT_EndRefresh(g->win, TRUE); return; }
+    if (cls == IDCMP_REFRESHWINDOW) { GT_BeginRefresh(g->win); draw_bar(g); draw_status(g); GT_EndRefresh(g->win, TRUE); return; }
     if (cls != IDCMP_GADGETUP) return;
     switch (gad->GadgetID) {
     case GID_JOBS:    g->sel = code; show_info(g); break;
@@ -1421,70 +1886,109 @@ static void handle(struct Gui *g, ULONG cls, UWORD code, struct Gadget *gad)
 /* ------------------------------------------------------------------ */
 /* main window                                                         */
 /* ------------------------------------------------------------------ */
-static BOOL build_main(struct Gui *g)
+static const LONG main_row1[6] = { MSG_BTN_NEW, MSG_BTN_EDIT, MSG_BTN_DELETE, MSG_BTN_FULL, MSG_BTN_INCR, MSG_BTN_RESTORE };
+static const UWORD main_id1[6] = { GID_NEW, GID_EDIT, GID_DELETE, GID_FULL, GID_INCR, GID_RESTORE };
+static const LONG main_row2[7] = { MSG_BTN_VERIFY, MSG_BTN_PRUNE, MSG_BTN_SCHED, MSG_BTN_VIEWLOG, MSG_BTN_IMPORT, MSG_BTN_ABOUT, MSG_BTN_STOP };
+static const UWORD main_id2[7] = { GID_VERIFY, GID_PRUNE, GID_SCHED, GID_VIEWLOG, GID_IMPORT, GID_ABOUT, GID_STOP };
+
+/* the space it needs inside the borders, with lists of so many lines */
+static void main_need(struct Gui *g, WORD pad, WORD jobrows, WORD logrows, WORD *w, WORD *h)
 {
-    struct Gadget *prev;
+    *w = wmax(6 * labelw(g, main_row1, 6) + 5 * pad, 7 * labelw(g, main_row2, 7) + 6 * pad) + 2 * pad;
+    *h = (WORD)(pad + g->fh + 2 + (jobrows + logrows) * (g->fh + 1) + 8 + pad + 2 * (g->fh + 4 + pad) + prog_height(g->fh) + pad + g->fh + 2 * pad);
+}
+
+/* Make the gadgets for the window's present size, unless they are.  Extra
+ * height goes to the log, a part to the job list.  Returns swap_gads'
+ * SEEN_ bits. */
+static ULONG main_fit(struct Gui *g)
+{
+    struct Window *w = g->win;
+    struct Gadget *gl = NULL, *old = g->glist, *p, *jobs, *info[5], *stop = NULL, *sched = NULL, *log;
     struct NewGadget ng;
-    UWORD pad = 4, bh, bw, iw, y, x0, lvw, lvh, i, logh;
-    static const LONG row1[6] = { MSG_BTN_NEW, MSG_BTN_EDIT, MSG_BTN_DELETE, MSG_BTN_FULL, MSG_BTN_INCR, MSG_BTN_RESTORE };
-    static const UWORD id1[6] = { GID_NEW, GID_EDIT, GID_DELETE, GID_FULL, GID_INCR, GID_RESTORE };
-    static const LONG row2[7] = { MSG_BTN_VERIFY, MSG_BTN_PRUNE, MSG_BTN_SCHED, MSG_BTN_VIEWLOG, MSG_BTN_IMPORT, MSG_BTN_ABOUT, MSG_BTN_STOP };
-    static const UWORD id2[7] = { GID_VERIFY, GID_PRUNE, GID_SCHED, GID_VIEWLOG, GID_IMPORT, GID_ABOUT, GID_STOP };
+    WORD pad, bh = g->fh + 4, bw, iw, ih, cw, x, y, lvw, lvh, logh, nw, nh, rows = 6, th, gap, i;
+    ULONG seen;
 
-    g->win_w = g->scr->Width < 640 ? g->scr->Width : 640;
-    g->win_h = g->scr->Height < 400 ? g->scr->Height - 2 : 400;
-    iw = g->win_w - g->bor_l - g->bor_r;
-    bh = g->fh + 4;
-    bw = (iw - pad * 7) / 6;
-    x0 = g->bor_l + pad;
-    lvw = (iw - 3 * pad) / 3;
-    lvh = 6 * (g->fh + 1) + 4;
+    if (w->Width == g->win_w && w->Height == g->win_h) return 0;
+    g->win_w = w->Width; g->win_h = w->Height;
+    iw = (WORD)(w->Width - w->BorderLeft - w->BorderRight);
+    ih = (WORD)(w->Height - w->BorderTop - w->BorderBottom);
+    for (pad = g->fh >= 12 ? 6 : 4; ; pad -= 2) {
+        main_need(g, pad, rows, 3, &nw, &nh);
+        if (pad == 2 || nh <= ih) break;
+    }
+    if (nh > ih) { rows = 5; main_need(g, pad, rows, 3, &nw, &nh); }
+    if (ih > nh) rows += (ih - nh) / (4 * (g->fh + 1));
+    cw = (WORD)(iw - 2 * pad);
+    x = (WORD)(w->BorderLeft + pad);
+    lvw = (WORD)((cw - pad) / 3);
+    lvh = (WORD)(rows * (g->fh + 1) + 4);
 
-    if (!CreateContext(&g->glist)) return FALSE;
-    prev = g->glist;
+    p = CreateContext(&gl);
     memset(&ng, 0, sizeof(ng));
     ng.ng_VisualInfo = g->vi;
-    ng.ng_TextAttr = g->scr->Font;
-
-    y = g->bor_t + pad + g->fh + 2;
-    ng.ng_LeftEdge = x0; ng.ng_TopEdge = y; ng.ng_Width = lvw; ng.ng_Height = lvh;
-    prev = g->g_jobs = mk(prev, &ng, LISTVIEW_KIND, GS(MSG_MAIN_JOBS), GID_JOBS, PLACETEXT_ABOVE,
-                          GTLV_Labels, (IPTR)&g->jobl, GTLV_ShowSelected, 0);
-    {
-        UWORD th = (lvh - 4 * 2) / 5;
-        if (th < g->fh + 2) th = g->fh + 2;
-        for (i = 0; i < 5; i++) {
-            ng.ng_LeftEdge = x0 + lvw + pad; ng.ng_TopEdge = y + i * (th + 2);
-            ng.ng_Width = iw - 3 * pad - lvw; ng.ng_Height = th;
-            prev = g->g_info[i] = mk(prev, &ng, TEXT_KIND, NULL, GID_INFO, 0, GTTX_Text, (IPTR)g->info[i], 0, 0);
-        }
-    }
+    ng.ng_TextAttr = g->font;
+    y = (WORD)(w->BorderTop + pad + g->fh + 2);
+    p = jobs = mkat(p, &ng, LISTVIEW_KIND, GS(MSG_MAIN_JOBS), GID_JOBS, PLACETEXT_ABOVE, x, y, lvw, lvh,
+                    GTLV_Labels, (IPTR)&g->jobl, GTLV_ShowSelected, 0);
+    th = g->fh + 2; gap = (WORD)((lvh - 5 * th) / 4);
+    if (gap < 0) { th = g->fh; gap = (WORD)(wmax(lvh - 5 * th, 0) / 4); }
+    if (gap > 6) gap = 6;
+    for (i = 0; i < 5; i++)
+        p = info[i] = mkat(p, &ng, TEXT_KIND, NULL, GID_INFO, 0, x + lvw + pad, y + i * (th + gap), cw - lvw - pad, th,
+                           GTTX_Text, (IPTR)g->info[i], 0, 0);
     y += lvh + pad;
-    ng.ng_TopEdge = y; ng.ng_Height = bh; ng.ng_Width = bw;
-    for (i = 0; i < 6; i++) {
-        ng.ng_LeftEdge = x0 + i * (bw + pad);
-        prev = mk(prev, &ng, BUTTON_KIND, GS(row1[i]), id1[i], PLACETEXT_IN, 0, 0, 0, 0);
-    }
+    bw = (WORD)((cw - 5 * pad) / 6);
+    for (i = 0; i < 6; i++)
+        p = mkat(p, &ng, BUTTON_KIND, GS(main_row1[i]), main_id1[i], PLACETEXT_IN, x + i * (bw + pad), y, bw, bh, GA_Disabled, g->busy, 0, 0);
     y += bh + pad;
-    bw = (iw - pad * 8) / 7;
-    ng.ng_TopEdge = y; ng.ng_Width = bw;
+    bw = (WORD)((cw - 6 * pad) / 7);
     for (i = 0; i < 7; i++) {
-        ng.ng_LeftEdge = x0 + i * (bw + pad);
-        prev = mk(prev, &ng, BUTTON_KIND, GS(row2[i]), id2[i], PLACETEXT_IN, GA_Disabled, id2[i] == GID_STOP, 0, 0);
-        if (id2[i] == GID_STOP) g->g_stop = prev;
-        if (id2[i] == GID_SCHED) g->g_sched = prev;
+        UWORD id = main_id2[i];
+        p = mkat(p, &ng, BUTTON_KIND, GS(main_row2[i]), id, PLACETEXT_IN, x + i * (bw + pad), y, bw, bh,
+                 GA_Disabled, id == GID_STOP ? !g->busy : id == GID_ABOUT ? FALSE : g->busy, 0, 0);
+        if (id == GID_STOP) stop = p;
+        if (id == GID_SCHED) sched = p;
     }
     y += bh + pad;
-    g->status_y = g->win_h - g->bor_b - pad - g->fh;
-    logh = g->status_y - pad - y;
-    if (logh < 3 * (g->fh + 1) + 4) logh = 3 * (g->fh + 1) + 4;
-    ng.ng_LeftEdge = x0; ng.ng_TopEdge = y; ng.ng_Width = iw - 2 * pad; ng.ng_Height = logh;
-    prev = g->g_log = mk(prev, &ng, LISTVIEW_KIND, NULL, GID_LOG, 0, GTLV_Labels, (IPTR)&g->lines, GTLV_ReadOnly, TRUE);
-    g->lines_attached = TRUE;
-    g->log_cols = (UWORD)((ng.ng_Width - 28) / g->cw);
-    if (!prev) return FALSE;
-    g->win = open_win(g, AMIBACKUP_VERTITLE, g->win_w, g->win_h, g->glist);
-    return g->win != NULL;
+    logh = (WORD)(w->BorderTop + ih - 3 * pad - g->fh - prog_height(g->fh) - y);
+    logh = wmax(logh, 2 * (g->fh + 1) + 4);
+    p = log = mkat(p, &ng, LISTVIEW_KIND, NULL, GID_LOG, 0, x, y, cw, logh, GTLV_Labels, (IPTR)&g->lines, GTLV_ReadOnly, TRUE);
+    if (!p) {                                      /* out of memory: keep the old ones */
+        if (gl) FreeGadgets(gl);
+        return 0;
+    }
+    seen = swap_gads(w, old, gl, GID_STOP);
+    g->glist = gl; g->g_jobs = jobs; g->g_stop = stop; g->g_sched = sched; g->g_log = log;
+    for (i = 0; i < 5; i++) g->g_info[i] = info[i];
+    g->log_cols = (UWORD)(wmax(cw - 28, 20 * g->cw) / g->cw);
+    g->log_vis = (UWORD)((logh - 4) / (g->fh + 1));
+    g->status_y = (UWORD)(w->BorderTop + ih - pad - g->fh);
+    g->bar_y = (UWORD)(g->status_y - pad - prog_height(g->fh));
+    if (g->sel >= 0) tag_set(g->g_jobs, w, GTLV_Selected, (IPTR)g->sel);
+    lines_attach(g);
+    draw_bar(g);
+    draw_status(g);
+    return seen;
+}
+
+static BOOL open_main(struct Gui *g)
+{
+    WORD bx = (WORD)(g->bor_l + g->bor_r), by = (WORD)(g->bor_t + wmax(g->bor_b, 10)), nw, nh, rw, rh;
+    main_need(g, 2, 5, 2, &nw, &nh);
+    rest_need(g, 2, 3, &rw, &rh);
+    if ((wmax(nw, rw) + bx > g->scr->Width || wmax(nh, rh) + by > g->scr->Height) && g->fh > 8 &&
+        (g->tf = OpenFont(&topaz8)) != NULL) {
+        g->font = &topaz8; g->fh = 8; g->cw = 8; g->baseline = g->tf->tf_Baseline;
+    }
+    main_need(g, g->fh >= 12 ? 6 : 4, 6, 10, &nw, &nh);
+    g->win = open_win_size(g, AMIBACKUP_VERTITLE, (UWORD)wmax(nw + bx, 640), (UWORD)wmax(nh + by, 400));
+    if (!g->win) return FALSE;
+    if (g->tf || g->scr->RastPort.Font) SetFont(g->win->RPort, g->tf ? g->tf : g->scr->RastPort.Font);      /* the status line */
+    main_need(g, 2, 5, 2, &nw, &nh);
+    set_limits(g->win, nw, nh);
+    main_fit(g);
+    return g->glist != NULL;
 }
 
 int gui_run(void)
@@ -1493,28 +1997,26 @@ int gui_run(void)
     int rc = 0;
     if (!g) return 20;
     init_list(&g->lines);
-    g->sel = -1;
+    g->sel = g->permille = -1;
     g->scr = LockPubScreen(NULL);
     if (!g->scr) { FreeVec(g); return 20; }
     g->vi = GetVisualInfoA(g->scr, NULL);
     if (!g->vi) { rc = 20; goto done; }
-    g->fh = g->scr->Font->ta_YSize;
-    g->baseline = g->scr->RastPort.Font ? g->scr->RastPort.Font->tf_Baseline : g->fh - 2;
-    g->cw = g->scr->RastPort.Font ? g->scr->RastPort.Font->tf_XSize : 8;
-    if (!g->cw) g->cw = 8;
+    font_sizes(g);
     g->bor_l = g->scr->WBorLeft;
     g->bor_t = (UWORD)(g->scr->WBorTop + g->fh + 1);
     g->bor_r = g->scr->WBorRight;
     g->bor_b = g->scr->WBorBottom;
 
     fill_jobs(g, NULL);
-    if (!build_main(g)) { rc = 20; goto done; }
+    if (!open_main(g)) { rc = 20; goto done; }
     fill_jobs(g, NULL);
     update_sched_button(g);
     add_line(g, GS(MSG_WELCOME));
 
     while (!g->quit) {
         struct IntuiMessage *m;
+        if (main_fit(g) & SEEN_CLOSE) break;
         WaitPort(g->win->UserPort);
         while ((m = GT_GetIMsg(g->win->UserPort)) != NULL) {
             ULONG cls = m->Class;
@@ -1522,17 +2024,18 @@ int gui_run(void)
             struct Gadget *gad = (struct Gadget *)m->IAddress;
             GT_ReplyIMsg(m);
             handle(g, cls, code, gad);
-            if (g->quit) break;
+            if (g->quit || cls == IDCMP_NEWSIZE) break;           /* main_fit() above */
         }
     }
 done:
     if (g->win) {
         struct Node *n, *next;
-        lines_detach(g);
+        if (g->glist) lines_detach(g);
         for (n = g->lines.lh_Head; (next = n->ln_Succ) != NULL; n = next) FreeVec(n);
         CloseWindow(g->win);
     }
     if (g->glist) FreeGadgets(g->glist);
+    if (g->tf) CloseFont(g->tf);
     if (g->vi) FreeVisualInfo(g->vi);
     UnlockPubScreen(NULL, g->scr);
     FreeVec(g);

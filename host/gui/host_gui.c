@@ -517,7 +517,7 @@ BOOL hg_ensure(void)
     hg_headless = getenv("AMIBACKUP_GUI_HEADLESS") != NULL;
     if ((e = getenv("AMIBACKUP_GUI_SIZE")) != NULL) sscanf(e, "%dx%d", &W, &H);
     if (W < 640) W = 640;
-    if (H < 400) H = 400;
+    if (H < (hg_headless ? 200 : 400)) H = hg_headless ? 200 : 400;     /* tests: as low as an NTSC screen */
     if ((e = getenv("AMIBACKUP_GUI_SCRIPT")) != NULL) {
         hg_script = fopen(e, "r");
         if (!hg_script) fprintf(stderr, "gui-script: cannot open %s\n", e);
@@ -802,6 +802,11 @@ void ClearPointer(struct Window *win)
     if (sdl_win && cur_arrow) SDL_SetCursor(cur_arrow);
 }
 
+void RefreshWindowFrame(struct Window *win)
+{
+    if (win) hw_draw_frame((struct HWin *)win);
+}
+
 static void hw_resize(struct HWin *hw, int W, int H)
 {
     if (W < hw->w.MinWidth)  W = hw->w.MinWidth;
@@ -1080,6 +1085,10 @@ static BOOL hg_script_step(void)
     else if (!strcmp(line, "click") && sscanf(a, "%d %d", &x, &y) == 2) script_click(x, y);
     else if (!strcmp(line, "wclick") && sscanf(a, "%d %d", &x, &y) == 2 && hg_top)      /* window-relative */
         script_click(hg_top->w.LeftEdge + x, hg_top->w.TopEdge + y);
+    else if (!strcmp(line, "size") && sscanf(a, "%d %d", &x, &y) == 2 && hg_top) {     /* size W H: the size gadget */
+        if (!(hg_top->w.Flags & WFLG_SIZEGADGET)) { printf("gui-script: no size gadget\n"); exit(2); }
+        hw_resize(hg_top, x, y);
+    }
     else if (!strcmp(line, "key") && sscanf(a, "%d", &n) == 1) hg_key(n);
     else if (!strcmp(line, "wheel") && sscanf(a, "%d %d %d", &x, &y, &n) == 3) {   /* wheel X Y +1|-1 */
         hg_mouse_move(x, y); hg_wheel(n);
@@ -1159,7 +1168,7 @@ static void hg_sdl_event(SDL_Event *e)
             int W = e->window.data1 / hg_scale, H = e->window.data2 / hg_scale;
             struct HWin *hw;
             if (W < 640) W = 640;
-            if (H < 400) H = 400;
+            if (H < (hg_headless ? 200 : 400)) H = hg_headless ? 200 : 400;     /* tests: as low as an NTSC screen */
             if (W != hg_scr.Width || H != hg_scr.Height) {
                 hg_set_size(W, H);
                 for (hw = hg_top; hw; hw = hw->below) hw_clamp_pos(hw);

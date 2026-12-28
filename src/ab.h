@@ -40,6 +40,7 @@ void  ab_stamp(const ABDate *d, char *stamp);      /* "YYYYMMDD-HHMMSS" */
 BOOL  ab_parse_stamp(const char *s, ABDate *d);
 void  ab_datestr(const ABDate *d, char *buf, LONG size);   /* "2026-12-18 03:00:12" */
 BOOL  ab_parse_date(const char *s, ABDate *d, BOOL end_of_day);
+ULONG ab_ticks(void);                               /* a 50 Hz clock that wraps, for differences */
 ULONG ab_secs(const ABDate *d);                    /* seconds since 1978 */
 void  ab_from_secs(ULONG secs, ABDate *d);
 void  ab_sizestr(ABQ bytes, char *buf, LONG size); /* "12.3 MB" */
@@ -52,10 +53,32 @@ void  ab_sizestr(ABQ bytes, char *buf, LONG size); /* "12.3 MB" */
 #define RL_ERROR 2
 #define RL_DEBUG 3
 
+/* How far a run is.  The engine keeps it up to date with the rep_ calls
+ * below; the windows get it a few times a second. */
+#define PRG_COUNT   0           /* counting what a full backup will save */
+#define PRG_BACKUP  1
+#define PRG_RESTORE 2
+#define PRG_VERIFY  3
+typedef struct {
+    LONG   phase;
+    const char *what;           /* the present file (only valid in the callback) */
+    LONG   permille;            /* for the bar, -1 = not known        */
+    ULONG  files, skipped;      /* files written / restored / checked, and left alone */
+    ABQ    bytes, skipbytes;
+    ULONG  speed;               /* bytes per second lately, 0 = not known */
+    /* private to report.c */
+    ULONG  tobj, objs;          /* objects: in all, dealt with        */
+    ABQ    tbytes, base;        /* bytes of these                     */
+    ULONG  cur, cursize;        /* place in the present file          */
+    BOOL   byobj;               /* only the number of objects is known */
+    ULONG  t0, tshow, twin;     /* ticks: start, last call, speed measured since */
+    ABQ    bwin;
+} Progress;
+
 typedef struct Report Report;
 struct Report {
     void (*msg)(Report *r, LONG level, const char *text);
-    void (*progress)(Report *r, const char *what, ULONG files, ABQ bytes);
+    void (*progress)(Report *r, const Progress *p);
     BOOL (*aborted)(Report *r);
     void  *ud;
     PFile *log;                 /* job log, also gets every message */
@@ -63,9 +86,26 @@ struct Report {
     BOOL   quiet;               /* no RL_INFO on the console        */
     BOOL   verbose;             /* also RL_DEBUG                    */
     BOOL   stopped;             /* rep_aborted() said yes (job_run resets it) */
+    Progress prog;
 };
 void rep_msg(Report *r, LONG level, const char *fmt, ...);
-void rep_progress(Report *r, const char *what, ULONG files, ABQ bytes);
+/* Progress, in this order: rep_begin; rep_count for everything that will be
+ * dealt with, or rep_total when only the number of objects is known; rep_run.
+ * Then for every object rep_end, for a file with contents rep_file and
+ * rep_data (per chunk) before it.  rep_finish: complete, logs time and speed. */
+void rep_begin(Report *r);
+void rep_count(Report *r, const char *what, BOOL file, ULONG size);
+void rep_total(Report *r, ULONG objects);
+void rep_run(Report *r, LONG phase);
+void rep_file(Report *r, const char *what, ULONG size);
+void rep_data(Report *r, ULONG n);
+#define RP_DONE  0              /* a file written, restored, checked   */
+#define RP_SKIP  1              /* a file left alone                   */
+#define RP_OTHER 2              /* a directory, a link, a failed file  */
+void rep_end(Report *r, LONG how, ULONG size);
+void rep_filtered(Report *r, ULONG size);   /* skipped, and not in the total */
+void rep_finish(Report *r);
+void rep_paused(Report *r, ULONG ticks);    /* time that does not count */
 BOOL rep_aborted(Report *r);
 void rep_console(Report *r);   /* a Report that prints to the Shell */
 
@@ -456,7 +496,7 @@ LONG  sui_poll(SchedUI *u, ULONG ticks);
 BOOL  sui_paused(SchedUI *u);                          /* Pause pressed     */
 BOOL  sui_disabled(SchedUI *u);                        /* Exchange: Disable */
 void  sui_job(SchedUI *u, const char *job, LONG mode); /* job NULL: none running */
-void  sui_progress(SchedUI *u, const char *what, ULONG files, ABQ bytes);
+void  sui_progress(SchedUI *u, const Progress *p);
 void  sui_next(SchedUI *u, const char *job, const ABDate *when);   /* job NULL: nothing scheduled */
 
 #endif

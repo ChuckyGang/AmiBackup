@@ -118,6 +118,7 @@ LONG vw_add(VolWriter *w, UWORD src, const char *relpath, const char *fullpath,
         crc = ab_crc32(crc, w->in, (ULONG)n);
         total += (ULONG)n;
         w->raw += (ULONG)n;
+        rep_data(rep, (ULONG)n);
         if (w->xpk[0] && !w->xpk_failed) {
             LONG rc = xpk_pack(w->xpk, w->in, (ULONG)n, w->out, w->outsize, &outlen);
             if (rc == 0 && outlen < (ULONG)n) packed = TRUE;
@@ -206,7 +207,6 @@ LONG vr_extract(VolReader *v, const CatHdr *h, const CatRec *r, PFile *dest, Rep
     char base[AB_STAMPLEN + 2], path[AB_PATHLEN], magic[4];
     BFile *b = &v->bf;
     ULONG crc = 0, total = 0, tsize, tcrc, tstat;
-    (void)rep;
 
     if (r->bref >= h->nbak) return VR_BADENTRY;
     snprintf(base, sizeof(base), "%s-%c", h->bak[r->bref].stamp, h->bak[r->bref].type);
@@ -254,6 +254,7 @@ LONG vr_extract(VolReader *v, const CatHdr *h, const CatRec *r, PFile *dest, Rep
         crc = ab_crc32(crc, data, raw);
         total += raw;
         if (dest && pf_write(dest, data, (LONG)raw) != (LONG)raw) return VR_WRITE;
+        rep_data(rep, raw);
     }
     tsize = bf_g32(b);
     tcrc = bf_g32(b);

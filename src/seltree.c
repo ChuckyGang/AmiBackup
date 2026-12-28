@@ -47,6 +47,7 @@
 
 #include "ab.h"
 #include "seltree.h"
+#include "gadwin.h"
 #include "version.h"
 #include "locale_support.h"
 
@@ -83,6 +84,8 @@ typedef struct {
     UWORD         *pen;
     UWORD          bx, by, bw, bh;          /* the bevel box             */
     UWORD          lx, ly, lw, rowh, nvis;  /* the rows inside it        */
+    UWORD          legend_y;
+    WORD           win_w, win_h;            /* the size it is laid out for */
     TNode         *roots;
     TNode        **rows;
     LONG           nrows, maxrows, top, cur;
@@ -462,6 +465,8 @@ static void bevel(Tree *t)
     SetAPen(rp, t->pen[SHINEPEN]);
     Move(rp, x1, y0); Draw(rp, x1, y1); Draw(rp, x0 + 1, y1);
     Move(rp, x1 - 1, y0 + 1); Draw(rp, x1 - 1, y1 - 1);
+    y0 = t->ly + t->nvis * t->rowh;                       /* below the last whole row */
+    if (y0 <= y1 - 2) RectFill(rp, t->lx, y0, t->lx + t->lw - 1, y1 - 2);
 }
 
 static UWORD textw(Tree *t, const char *s) { return (UWORD)TextLength(t->w->RPort, (CONST_STRPTR)s, strlen(s)); }
@@ -569,16 +574,16 @@ static void draw_list(Tree *t)
     for (v = 0; v < t->nvis; v++) draw_row(t, v);
 }
 
-static void draw_legend(Tree *t, UWORD y)
+static void draw_legend(Tree *t)
 {
     struct RastPort *rp = t->w->RPort;
     const char *s = GS(t->pick ? MSG_PICK_LEGEND : t->restore ? MSG_TREE_LEGEND_RESTORE : MSG_TREE_LEGEND);
     ULONG len = strlen(s);
-    LONG max = t->w->Width - t->env->bor_r - t->bx - 4;
+    LONG max = t->w->Width - t->w->BorderRight - t->bx - 4;
     while (len && TextLength(rp, (CONST_STRPTR)s, len) > max) len--;
     SetAPen(rp, t->pen[TEXTPEN]);
     SetDrMd(rp, JAM1);
-    Move(rp, t->bx, y + t->env->baseline);
+    Move(rp, t->bx, t->legend_y + t->env->baseline);
     Text(rp, (CONST_STRPTR)s, len);
 }
 
@@ -903,49 +908,67 @@ static void new_drawer(Tree *t)
     refresh(t, FALSE);
 }
 
-static BOOL run(Tree *t)
+/* the buttons below the tree */
+static const LONG job_btn[] = { MSG_TREE_COLLAPSE, MSG_TREE_UNCHECK, MSG_BTN_CANCEL, MSG_BTN_DONE };
+static const UWORD job_id[] = { TID_COLLAPSE, TID_NONE, TID_CANCEL, TID_DONE };
+static const LONG rst_btn[] = { MSG_TREE_COLLAPSE, MSG_BTN_ALL, MSG_BTN_NONE, MSG_BTN_CANCEL, MSG_BTN_DONE };
+static const UWORD rst_id[] = { TID_COLLAPSE, TID_ALL, TID_NONE, TID_CANCEL, TID_DONE };
+static const LONG pick_btn[] = { MSG_PICK_NEW, MSG_BTN_CANCEL, MSG_OK };
+static const UWORD pick_id[] = { TID_NEW, TID_CANCEL, TID_DONE };
+
+/* the sizes of the tree and the directory picker once the user changed them */
+static WORD tree_w[2], tree_h[2];
+
+#define TPAD 4
+#define TSCROLLW 18
+
+static LONG tree_btns(Tree *t, const LONG **bl, const UWORD **bid)
+{
+    *bl = t->pick ? pick_btn : t->restore ? rst_btn : job_btn;
+    *bid = t->pick ? pick_id : t->restore ? rst_id : job_id;
+    return t->pick ? 3 : t->restore ? 5 : 4;
+}
+
+/* the height inside the borders without the rows */
+static WORD tree_fixed(Tree *t)
+{
+    WORD fh = t->env->fh;
+    return (WORD)(TPAD + 4 + TPAD + (fh + 4) + TPAD + fh + TPAD + (fh + 4) + TPAD);
+}
+
+/* Make the gadgets for the window's present size, unless they are, and
+ * draw everything; the rows get the height there is.  Returns swap_gads'
+ * SEEN_ bits. */
+static ULONG tree_fit(Tree *t)
 {
     const TreeEnv *e = t->env;
+    struct Window *w = t->w;
+    struct Gadget *gl = NULL, *p, *scroll, *info = NULL, *path = NULL;
     struct NewGadget ng;
-    struct Gadget *prev;
-    struct DrawInfo *dri;
-    UWORD pad = 4, ww, wh, iw, sw = 18, bh = e->fh + 4, maxrows, y, legend_y, nb, bw, i;
-    BOOL done = FALSE, ok = FALSE;
-    static const LONG jb[] = { MSG_TREE_COLLAPSE, MSG_TREE_UNCHECK, MSG_BTN_CANCEL, MSG_BTN_DONE };
-    static const UWORD jid[] = { TID_COLLAPSE, TID_NONE, TID_CANCEL, TID_DONE };
-    static const LONG rb[] = { MSG_TREE_COLLAPSE, MSG_BTN_ALL, MSG_BTN_NONE, MSG_BTN_CANCEL, MSG_BTN_DONE };
-    static const UWORD rid[] = { TID_COLLAPSE, TID_ALL, TID_NONE, TID_CANCEL, TID_DONE };
-    static const LONG pb[] = { MSG_PICK_NEW, MSG_BTN_CANCEL, MSG_OK };
-    static const UWORD pid[] = { TID_NEW, TID_CANCEL, TID_DONE };
-    const LONG *bl = t->pick ? pb : t->restore ? rb : jb;
-    const UWORD *bid = t->pick ? pid : t->restore ? rid : jid;
+    const LONG *bl;
+    const UWORD *bid;
+    WORD iw, ih, x, y, cw, boxh, bw;
+    LONG nb = tree_btns(t, &bl, &bid), i;
+    BOOL cur_shown = t->cur >= t->top && t->cur < t->top + t->nvis;
+    ULONG seen;
 
-    dri = GetScreenDrawInfo(e->scr);
-    if (!dri) return FALSE;
-    t->pen = dri->dri_Pens;
-    t->rowh = (UWORD)(e->fh + 3);
-    if (t->rowh < 10) t->rowh = 10;
-    ww = e->scr->Width < 620 ? e->scr->Width : 620;
-    iw = ww - e->bor_l - e->bor_r;
-    /* as many rows as fit, at most 22 */
-    {
-        LONG fixed = e->bor_t + pad + 4 + pad + (e->fh + 4) + pad + e->fh + pad + bh + pad + e->bor_b;
-        LONG fit = (e->scr->Height - 4 - fixed) / t->rowh;
-        maxrows = (UWORD)(fit > 22 ? 22 : fit < 5 ? 5 : fit);
-    }
-    t->nvis = maxrows;
-    t->bx = e->bor_l + pad;
-    t->by = e->bor_t + pad;
-    t->bw = iw - 2 * pad - sw;
-    t->bh = (UWORD)(t->nvis * t->rowh + 4);
-    t->lx = t->bx + 2; t->ly = t->by + 2; t->lw = t->bw - 4;
+    if (w->Width == t->win_w && w->Height == t->win_h) return 0;
+    t->win_w = w->Width; t->win_h = w->Height;
+    iw = (WORD)(w->Width - w->BorderLeft - w->BorderRight);
+    ih = (WORD)(w->Height - w->BorderTop - w->BorderBottom);
+    boxh = (WORD)(ih - tree_fixed(t) + 4);
+    if (boxh < t->rowh + 4) boxh = (WORD)(t->rowh + 4);
+    x = (WORD)(w->BorderLeft + TPAD);
+    y = (WORD)(w->BorderTop + TPAD);
+    cw = (WORD)(iw - 2 * TPAD);
+    if (t->g_path) ab_strlcpy(t->path, gad_text(t->g_path), sizeof(t->path));     /* what was typed so far */
 
-    if (!CreateContext(&t->gl)) { FreeScreenDrawInfo(e->scr, dri); return FALSE; }
-    prev = t->gl;
+    p = CreateContext(&gl);
+    if (!p) return 0;
     memset(&ng, 0, sizeof(ng));
     ng.ng_VisualInfo = e->vi;
     ng.ng_TextAttr = e->scr->Font;
-    ng.ng_LeftEdge = t->bx + t->bw; ng.ng_TopEdge = t->by; ng.ng_Width = sw; ng.ng_Height = t->bh;
+    ng.ng_LeftEdge = x + cw - TSCROLLW; ng.ng_TopEdge = y; ng.ng_Width = TSCROLLW; ng.ng_Height = boxh;
     {
         struct TagItem tg[5];
         tg[0].ti_Tag = PGA_Freedom;  tg[0].ti_Data = LORIENT_VERT;
@@ -954,53 +977,103 @@ static BOOL run(Tree *t)
         tg[3].ti_Tag = GA_Immediate; tg[3].ti_Data = TRUE;
         tg[4].ti_Tag = TAG_DONE;     tg[4].ti_Data = 0;
         ng.ng_GadgetText = NULL; ng.ng_GadgetID = TID_SCROLL; ng.ng_Flags = 0;
-        prev = t->g_scroll = CreateGadgetA(SCROLLER_KIND, prev, &ng, tg);
+        p = scroll = CreateGadgetA(SCROLLER_KIND, p, &ng, tg);
     }
-    y = t->by + t->bh + pad;
-    ng.ng_LeftEdge = t->bx; ng.ng_TopEdge = y; ng.ng_Width = iw - 2 * pad; ng.ng_Height = e->fh + 4;
+    y += boxh + TPAD;
+    ng.ng_LeftEdge = x; ng.ng_TopEdge = y; ng.ng_Width = cw; ng.ng_Height = e->fh + 4;
     if (t->pick)
-        prev = t->g_path = mkgad(prev, &ng, STRING_KIND, NULL, TID_PATH, GTST_String, (IPTR)t->path, GTST_MaxChars, 255, 0, 0);
+        p = path = mkgad(p, &ng, STRING_KIND, NULL, TID_PATH, GTST_String, (IPTR)t->path, GTST_MaxChars, 255, 0, 0);
     else
-        prev = t->g_info = mkgad(prev, &ng, TEXT_KIND, NULL, TID_INFO, GTTX_Border, TRUE, 0, 0, 0, 0);
-    y += e->fh + 4 + pad;
-    legend_y = y;
-    y += e->fh + pad;
-    nb = t->pick ? 3 : t->restore ? 5 : 4;
-    bw = (UWORD)((iw - pad * (nb + 1)) / nb);
-    ng.ng_TopEdge = y; ng.ng_Height = bh; ng.ng_Width = bw;
+        p = info = mkgad(p, &ng, TEXT_KIND, NULL, TID_INFO, GTTX_Border, TRUE, 0, 0, 0, 0);
+    y += e->fh + 4 + TPAD;
+    bw = (WORD)((cw - TPAD * (nb - 1)) / nb);
+    ng.ng_TopEdge = y + e->fh + TPAD; ng.ng_Height = e->fh + 4; ng.ng_Width = bw;
     for (i = 0; i < nb; i++) {
-        ng.ng_LeftEdge = (UWORD)(t->bx + i * (bw + pad));
-        prev = mkgad(prev, &ng, BUTTON_KIND, GS(bl[i]), bid[i], 0, 0, 0, 0, 0, 0);
+        ng.ng_LeftEdge = (WORD)(x + i * (bw + TPAD));
+        p = mkgad(p, &ng, BUTTON_KIND, GS(bl[i]), bid[i], 0, 0, 0, 0, 0, 0);
     }
-    wh = (UWORD)(y + bh + pad + e->bor_b);
-    if (!prev) { FreeGadgets(t->gl); FreeScreenDrawInfo(e->scr, dri); return FALSE; }
-    {
-        struct TagItem wt[11];
-        LONG k = 0;
-        wt[k].ti_Tag = WA_Left;      wt[k++].ti_Data = (ULONG)((e->scr->Width - ww) / 2);
-        wt[k].ti_Tag = WA_Top;       wt[k++].ti_Data = (ULONG)(e->scr->Height > wh ? (e->scr->Height - wh) / 2 : 0);
-        wt[k].ti_Tag = WA_Width;     wt[k++].ti_Data = ww;
-        wt[k].ti_Tag = WA_Height;    wt[k++].ti_Data = wh;
-        wt[k].ti_Tag = WA_Title;     wt[k++].ti_Data = (IPTR)(t->pick ? t->title : GS(t->restore ? MSG_TITLE_MARK : MSG_TITLE_SELECT));
-        wt[k].ti_Tag = WA_Gadgets;   wt[k++].ti_Data = (IPTR)t->gl;
-        wt[k].ti_Tag = WA_PubScreen; wt[k++].ti_Data = (IPTR)e->scr;
-        wt[k].ti_Tag = WA_IDCMP;     wt[k++].ti_Data = IDCMP_CLOSEWINDOW | IDCMP_GADGETUP | IDCMP_GADGETDOWN |
-                                                       IDCMP_MOUSEMOVE | IDCMP_MOUSEBUTTONS | IDCMP_RAWKEY |
-                                                       IDCMP_VANILLAKEY | IDCMP_REFRESHWINDOW;
-        wt[k].ti_Tag = WA_Flags;     wt[k++].ti_Data = WFLG_DRAGBAR | WFLG_DEPTHGADGET | WFLG_CLOSEGADGET |
-                                                       WFLG_ACTIVATE | WFLG_SMART_REFRESH | WFLG_RMBTRAP;
-        wt[k].ti_Tag = TAG_DONE;     wt[k].ti_Data = 0;
-        t->w = OpenWindowTagList(NULL, wt);
-    }
-    if (!t->w) { FreeGadgets(t->gl); FreeScreenDrawInfo(e->scr, dri); return FALSE; }
-    GT_RefreshWindow(t->w, NULL);
-    bevel(t);
-    draw_legend(t, legend_y);
+    if (!p) { FreeGadgets(gl); return 0; }                 /* out of memory: keep the old ones */
+
+    seen = swap_gads(w, t->gl, gl, 0);
+    t->gl = gl; t->g_scroll = scroll; t->g_info = info; t->g_path = path;
+    t->legend_y = y;
+    t->bx = x; t->by = (UWORD)(w->BorderTop + TPAD);
+    t->bw = cw - TSCROLLW; t->bh = boxh;
+    t->lx = t->bx + 2; t->ly = t->by + 2; t->lw = t->bw - 4;
+    t->nvis = (UWORD)((boxh - 4) / t->rowh);
+    if (cur_shown) show_cur(t);
     t->lrow = -1;
-    refresh(t, TRUE);
+    bevel(t);
+    draw_legend(t);
+    refresh(t, FALSE);
+    return seen;
+}
+
+/* Open the window, laid out; as many rows as fit, at most 22, or the size
+ * the user gave it last. */
+static BOOL tree_open(Tree *t)
+{
+    const TreeEnv *e = t->env;
+    const LONG *bl;
+    const UWORD *bid;
+    LONG nb = tree_btns(t, &bl, &bid), i, k = 0, rows, ww, wh, minw = 0;
+    WORD by = (WORD)(e->bor_t + (e->bor_b > 10 ? e->bor_b : 10));
+    struct TagItem wt[10];
+
+    for (i = 0; i < nb; i++) {
+        LONG tw = TextLength(&e->scr->RastPort, (CONST_STRPTR)GS(bl[i]), strlen(GS(bl[i])));
+        if (tw > minw) minw = tw;
+    }
+    minw = nb * (minw + 8) + (nb + 1) * TPAD;
+    rows = (e->scr->Height - 4 - by - tree_fixed(t)) / t->rowh;
+    if (rows > 22) rows = 22;
+    if (rows < 3) rows = 3;
+    ww = 64 * e->cw > 620 ? 64 * e->cw : 620;
+    if (ww < minw + e->bor_l + e->bor_r) ww = minw + e->bor_l + e->bor_r;
+    wh = by + tree_fixed(t) + rows * t->rowh;
+    if (tree_w[t->pick]) { ww = tree_w[t->pick]; wh = tree_h[t->pick]; }
+    if (ww > e->scr->Width) ww = e->scr->Width;
+    if (wh > e->scr->Height) wh = e->scr->Height;
+
+    wt[k].ti_Tag = WA_Left;      wt[k++].ti_Data = (ULONG)((e->scr->Width - ww) / 2);
+    wt[k].ti_Tag = WA_Top;       wt[k++].ti_Data = (ULONG)((e->scr->Height - wh) / 2);
+    wt[k].ti_Tag = WA_Width;     wt[k++].ti_Data = ww;
+    wt[k].ti_Tag = WA_Height;    wt[k++].ti_Data = wh;
+    wt[k].ti_Tag = WA_Title;     wt[k++].ti_Data = (IPTR)(t->pick ? t->title : GS(t->restore ? MSG_TITLE_MARK : MSG_TITLE_SELECT));
+    wt[k].ti_Tag = WA_PubScreen; wt[k++].ti_Data = (IPTR)e->scr;
+    wt[k].ti_Tag = WA_IDCMP;     wt[k++].ti_Data = IDCMP_CLOSEWINDOW | IDCMP_GADGETUP | IDCMP_GADGETDOWN |
+                                                   IDCMP_MOUSEMOVE | IDCMP_MOUSEBUTTONS | IDCMP_RAWKEY |
+                                                   IDCMP_VANILLAKEY | IDCMP_REFRESHWINDOW | IDCMP_NEWSIZE |
+                                                   IDCMP_INTUITICKS;
+    wt[k].ti_Tag = WA_Flags;     wt[k++].ti_Data = WFLG_DRAGBAR | WFLG_DEPTHGADGET | WFLG_CLOSEGADGET |
+                                                   WFLG_SIZEGADGET | WFLG_SIZEBBOTTOM |
+                                                   WFLG_ACTIVATE | WFLG_SMART_REFRESH | WFLG_RMBTRAP;
+    wt[k].ti_Tag = TAG_DONE;     wt[k].ti_Data = 0;
+    t->w = OpenWindowTagList(NULL, wt);
+    if (!t->w) return FALSE;
+    if (e->scr->RastPort.Font) SetFont(t->w->RPort, e->scr->RastPort.Font);      /* the rows */
+    set_limits(t->w, (WORD)minw, (WORD)(tree_fixed(t) + 3 * t->rowh));
+    rebuild(t);
+    tree_fit(t);
+    return t->gl != NULL;
+}
+
+static BOOL run(Tree *t)
+{
+    const TreeEnv *e = t->env;
+    struct DrawInfo *dri;
+    BOOL done = FALSE, ok = FALSE;
+
+    dri = GetScreenDrawInfo(e->scr);
+    if (!dri) return FALSE;
+    t->pen = dri->dri_Pens;
+    t->rowh = (UWORD)(e->fh + 3);
+    if (t->rowh < 10) t->rowh = 10;
+    if (!tree_open(t)) done = TRUE;
 
     while (!done) {
         struct IntuiMessage *m;
+        if (tree_fit(t) & SEEN_CLOSE) break;
         WaitPort(t->w->UserPort);
         while (!done && (m = GT_GetIMsg(t->w->UserPort)) != NULL) {
             ULONG cls = m->Class, sec = m->Seconds, mic = m->Micros;
@@ -1012,8 +1085,11 @@ static BOOL run(Tree *t)
             case IDCMP_CLOSEWINDOW: done = TRUE; break;
             case IDCMP_REFRESHWINDOW:
                 GT_BeginRefresh(t->w);
-                bevel(t); draw_legend(t, legend_y); draw_list(t);
+                bevel(t); draw_legend(t); draw_list(t);
                 GT_EndRefresh(t->w, TRUE);
+                break;
+            case IDCMP_NEWSIZE:
+                tree_w[t->pick] = t->w->Width; tree_h[t->pick] = t->w->Height;
                 break;
             case IDCMP_MOUSEBUTTONS:
                 if (code == SELECTDOWN) click(t, mx, my, sec, mic);
@@ -1059,10 +1135,11 @@ static BOOL run(Tree *t)
                 break;
             }
             if (t->pick && !done) pick_sync(t);
+            if (cls == IDCMP_NEWSIZE) break;               /* tree_fit() above */
         }
     }
-    CloseWindow(t->w);
-    FreeGadgets(t->gl);
+    if (t->w) CloseWindow(t->w);
+    if (t->gl) FreeGadgets(t->gl);
     FreeScreenDrawInfo(e->scr, dri);
     return ok;
 }

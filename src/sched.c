@@ -65,9 +65,9 @@ static void s_msg(Report *r, LONG level, const char *text)
     if (s->out && s->out->msg) s->out->msg(s->out, level, text);
 }
 
-static void s_progress(Report *r, const char *what, ULONG files, ABQ bytes)
+static void s_progress(Report *r, const Progress *p)
 {
-    sui_progress(((SRep *)r->ud)->u, what, files, bytes);
+    sui_progress(((SRep *)r->ud)->u, p);
 }
 
 static void s_event(SRep *s, LONG e)
@@ -81,9 +81,13 @@ static BOOL s_aborted(Report *r)
     SRep *s = (SRep *)r->ud;
     if (plat_break()) s->quit = TRUE;
     s_event(s, sui_poll(s->u, 0));
-    while (!s->quit && !s->cancel && sui_paused(s->u)) {
-        s_event(s, sui_poll(s->u, 25));
-        if (plat_break()) s->quit = TRUE;
+    if (!s->quit && !s->cancel && sui_paused(s->u)) {
+        ULONG t = ab_ticks();
+        while (!s->quit && !s->cancel && sui_paused(s->u)) {
+            s_event(s, sui_poll(s->u, 25));
+            if (plat_break()) s->quit = TRUE;
+        }
+        rep_paused(r, ab_ticks() - t);
     }
     return s->quit || s->cancel;
 }
