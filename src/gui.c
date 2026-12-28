@@ -60,7 +60,7 @@ enum {
 
 /* the restore window's gadgets (poll() needs RID_STOP) */
 enum { RID_BACKUPS = 300, RID_FILES, RID_TARGET, RID_TO, RID_TOPICK, RID_OVERWRITE, RID_CHECK, RID_RESTORE, RID_STOP, RID_CLOSE, RID_OTHER,
-       FID_LIST, FID_OPEN, FID_CANCEL, PID_LIST, PID_OLD, PID_DELETE, PID_CLOSE };
+       FID_LIST, FID_OPEN, FID_CANCEL, PID_LIST, PID_OLD, PID_DELETE, PID_CLOSE, LID_DELETE };
 
 struct Line { struct Node node; char text[1]; };
 struct Rest;
@@ -2004,6 +2004,7 @@ static void log_window(struct Gui *g, const char *jobname)
     WORD which = 0;
     BOOL done = FALSE;
 
+    bw = wmax(bw, (WORD)(textw(g, GS(MSG_BTN_DELLOG)) + 2 * g->cw));
     init_list(&l[0]); init_list(&l[1]);
     if (!j || !path) goto out;
     if (!job_load_named(j, jobname)) { tell(g->win, GS(MSG_ERR_LOADJOB)); goto out; }
@@ -2017,11 +2018,13 @@ static void log_window(struct Gui *g, const char *jobname)
     start = size > LOG_SHOW ? size - LOG_SHOW : 0;
     buf = (char *)AllocVec((ULONG)(size - start) + 1, MEMF_PUBLIC);
     if (!buf || !pf_seek(f, start) || (got = pf_read(f, buf, size - start)) <= 0) { tell(g->win, GS(MSG_LOG_NONE)); goto out; }
+    pf_close(f);                                          /* else it could not be deleted */
+    f = NULL;
 
     snprintf(title, sizeof(title), GS(MSG_TITLE_LOG), jobname);
     w = g->lg_w ? open_win_size(g, title, g->lg_w, g->lg_h) : open_win_size(g, title, g->win->Width, g->win->Height);
     if (!w) goto out;
-    set_limits(w, (WORD)wmax(30 * g->cw, bw + 2 * pad), (WORD)(3 * pad + bh + 3 * (g->fh + 1) + 4));
+    set_limits(w, (WORD)wmax(30 * g->cw, 2 * bw + 3 * pad), (WORD)(3 * pad + bh + 3 * (g->fh + 1) + 4));
     while (!done) {
         struct IntuiMessage *m;
         if (w->Width != lw || w->Height != lh) {          /* new, or resized: wrap the text anew */
@@ -2038,6 +2041,8 @@ static void log_window(struct Gui *g, const char *jobname)
             ng.ng_TextAttr = g->font;
             p = nlist = mkat(p, &ng, LISTVIEW_KIND, NULL, LID_LIST, 0, w->BorderLeft + pad, w->BorderTop + pad, iw - 2 * pad, h,
                              GTLV_Labels, (IPTR)&l[!which], GTLV_ReadOnly, TRUE);
+            p = mkat(p, &ng, BUTTON_KIND, GS(MSG_BTN_DELLOG), LID_DELETE, PLACETEXT_IN, w->BorderLeft + pad,
+                     w->BorderTop + 2 * pad + h, bw, bh, 0, 0, 0, 0);
             p = mkat(p, &ng, BUTTON_KIND, GS(MSG_BTN_CLOSE), LID_CLOSE, PLACETEXT_IN, w->BorderLeft + iw - pad - bw,
                      w->BorderTop + 2 * pad + h, bw, bh, 0, 0, 0, 0);
             if (!p) {                                     /* out of memory */
@@ -2075,6 +2080,24 @@ static void log_window(struct Gui *g, const char *jobname)
             else if (cls == IDCMP_REFRESHWINDOW) { GT_BeginRefresh(w); GT_EndRefresh(w, TRUE); }
             else if (cls == IDCMP_NEWSIZE) { g->lg_w = w->Width; g->lg_h = w->Height; break; }
             else if (cls == IDCMP_GADGETUP && gad->GadgetID == LID_CLOSE) done = TRUE;
+            else if (cls == IDCMP_GADGETUP && gad->GadgetID == LID_DELETE) {
+                char q[300], t[100];
+                BOOL ok;
+                snprintf(q, sizeof(q), GS(MSG_ASK_DELLOG), jobname);
+                if (ask(w, q, GS(MSG_ASK_DELBAK_GADGETS)) != 1) continue;
+                plat_quiet(TRUE);
+                ok = plat_delete(path);
+                plat_quiet(FALSE);
+                if (ok) {
+                    snprintf(q, sizeof(q), GS(MSG_LOG_DELETED), jobname);
+                    set_status(g, q);
+                    done = TRUE;
+                } else {
+                    plat_errtext(plat_ioerr(), t, sizeof(t));
+                    snprintf(q, sizeof(q), GS(MSG_ERR_DELLOG), t);
+                    tell(w, q);
+                }
+            }
         }
     }
 out:
@@ -2084,7 +2107,7 @@ out:
     if (f) pf_close(f);
     if (buf) FreeVec(buf);
     if (path) FreeVec(path);
-    if (j) FreeVec(j);
+    if (j) { job_free(j); FreeVec(j); }
     drain(g->win);
 }
 

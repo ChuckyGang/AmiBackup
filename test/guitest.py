@@ -22,6 +22,7 @@ with two "volumes" A and B (AMIBACKUP_ROOTS):
   run 10 an exact restore: Cancel at the warning changes nothing, then for real
   run 11 Prune...: tick backups, those built on them follow; Mark old sets
   run 12 no XPK installed: the compression gadget says what is needed
+  run 13 Delete log...
   run 9  the selection tree, the directory picker and "Backups found"
          resized, also on small screens
 
@@ -331,6 +332,19 @@ def main():
         r = subprocess.run([GUI], env=dict(env11, AMIBACKUP_GUI_SIZE=screen), capture_output=True, text=True, timeout=300)
         if r.returncode != 0 or stamps() != left:
             print('FAIL prune %s rc %d, left %s, expected %s\n%s%s' % (screen, r.returncode, stamps(), left, r.stdout[-1500:], r.stderr[-1500:])); fails += 1
+
+    # run 13: Delete log... in the log window; the backups stay
+    dest13, jobs13 = os.path.join(work, 'dest13'), os.path.join(work, 'jobs13')
+    shutil.copytree(dest, dest13); os.makedirs(jobs13)
+    open(os.path.join(jobs13, 'Work.job'), 'w').write('Name=Work\nDestination=%s\nSource=%s\n' % (dest13, A))
+    log13 = os.path.join(dest13, 'Work', 'AmiBackup.log')
+    for screen, gad in (('640x200', 'Cancel'), ('1024x768', 'Delete')):
+        p13 = ['gadid 15'] + shot('log_del_' + screen) + ['gadid 318', 'expect the backups are not touched', 'gad ' + gad]
+        p13 += ['gadid 17'] if gad == 'Cancel' else ['gadid 15', 'expect no log', 'gad OK']
+        open(script, 'w').write('\n'.join(p13 + ['quit', '']))
+        r = subprocess.run([GUI], env=dict(env, AMIBACKUP_JOBS=jobs13, AMIBACKUP_GUI_SIZE=screen), capture_output=True, text=True, timeout=300)
+        if r.returncode != 0 or os.path.exists(log13) != (gad == 'Cancel') or len(abformat.check_jobdir(os.path.dirname(log13))) != 2:
+            print('FAIL delete log %s rc %d\n%s' % (gad, r.returncode, r.stdout[-1500:])); fails += 1
 
     # run 12: compression without XPK: says what is needed; a method that is missing stays in the job
     jobs12 = os.path.join(work, 'jobs12')

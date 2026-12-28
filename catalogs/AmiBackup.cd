@@ -638,3 +638,15 @@ MSG_XPK_MISSING
 MSG_XPK_NEEDED
 Compression needs XPK, and no XPK packer was found here.\n\nInstall xpkmaster.library and at least one packer, such\nas NUKE or SQSH. They are on Aminet: look for xpk_User.\nThen open this window again.\n\nWithout XPK, backups are made uncompressed. To restore a\npacked backup, XPK and the same packer are needed too.
 ;
+MSG_BTN_DELLOG
+Delete log...
+;
+MSG_ASK_DELLOG
+Delete the log of %s?\n\nOnly the log: the backups are not touched.\nThe next backup starts a new one.
+;
+MSG_LOG_DELETED
+The log of %s is deleted.
+;
+MSG_ERR_DELLOG
+The log cannot be deleted (%s).\nA backup may be writing to it just now.
+;
