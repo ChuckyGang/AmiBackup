@@ -171,11 +171,20 @@ on a schedule" in a job is not enough: the scheduler has to be in
 
 **Scheduler** in the main window starts or stops it by hand, until the next
 reset. To start it at every boot, copy `WBStartup/AmiBackup-Scheduler.info` from the archive to
-`SYS:WBStartup`. It is a project icon: its **Default Tool** (Information
-window) must say where AmiBackup is, `Work:Tools/AmiBackup` as shipped.
-Its tooltypes are `SCHEDULER`, `CX_POPKEY=ctrl alt b` and `(CX_POPUP=YES)`
+`SYS:WBStartup`. It is a project icon that starts AmiBackup, so it has to
+know where that is.
+
+> **Important: set the right path.** Select the icon, choose **Information**
+> in the Workbench menu, and set **Default Tool** to the full path of *your*
+> AmiBackup, disk, drawers and program name, e.g. `Work:Tools/AmiBackup`
+> (that is what the icon comes with). With a wrong path the scheduler does
+> not start and **no scheduled backup is made**. Change it too if you move
+> or rename AmiBackup later. To check it: reset, open AmiBackup, and the line
+> at the bottom must say "The scheduler is running."
+
+The icon's tooltypes are `SCHEDULER`, `CX_POPKEY=ctrl alt b` and `(CX_POPUP=YES)`
 (remove the brackets to open the status window at every boot). Or add
-this line to `S:User-Startup` instead:
+this line to `S:User-Startup` instead, also with the path of your AmiBackup:
 
 ```
 Run >NIL: Work:Tools/AmiBackup SCHEDULER QUIET

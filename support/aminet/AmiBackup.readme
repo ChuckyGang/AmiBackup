@@ -56,8 +56,15 @@ INSTALLATION
  SCHEDULED BACKUPS ONLY RUN WHILE THE SCHEDULER IS RUNNING, so it must be
  started at every boot: copy AmiBackup-Scheduler.info from the
  WBStartup drawer of the archive to the WBStartup drawer of your system
- disk.  Then select it, choose Information in the Workbench menu, and set
- its Default Tool to where you put AmiBackup.
+ disk.
+
+ IMPORTANT: that icon must have the right path to AmiBackup.  Select it,
+ choose Information in the Workbench menu, and set Default Tool to the full
+ path of your AmiBackup, with disk, drawers and program name, for example
+ Work:Tools/AmiBackup.  With a wrong path the scheduler does not start and
+ no scheduled backup is made.  Change it too if you move AmiBackup later.
+ To check: reset, open AmiBackup, and the line at the bottom must say
+ "The scheduler is running."
 
  README.md explains the rest.
 
