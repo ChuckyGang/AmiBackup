@@ -69,6 +69,7 @@ and the Linux window. Click **Releases** on that page, then
 * **XPK compression.** Any installed XPK packer (NUKE, SQSH, …) is
   supported. Each 64 KB chunk is packed separately, so damage stays local.
   Without xpkmaster.library it simply stores the files unpacked.
+  After each backup the log and the window tell how much space it saved.
 * **Split archives.** Archive files are split at a size you choose, at
   most 2047 MB. No file is ever larger than any Amiga filesystem or
   handler can take.

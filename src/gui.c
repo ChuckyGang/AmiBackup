@@ -1656,6 +1656,11 @@ static void run_backup(struct Gui *g, LONG mode)
     xpk_close();
     snprintf(msg, sizeof(msg), GS(rc == RETURN_OK ? MSG_DONE_OK : rc == RETURN_WARN ? MSG_DONE_WARN : MSG_DONE_ERR),
              gr.r.warnings, gr.r.errors);
+    if (st.saved && rc <= RETURN_WARN) {
+        char s[32];
+        ab_sizestr(st.saved, s, sizeof(s));
+        snprintf(msg + strlen(msg), sizeof(msg) - strlen(msg), GS(MSG_DONE_SAVED), s, st.savedpct);
+    }
     set_status(g, msg);
     job_free(j);
     FreeVec(j);

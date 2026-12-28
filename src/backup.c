@@ -701,6 +701,12 @@ LONG backup_run(const Job *j, LONG mode, Report *rep, BackupStats *st)
     }
     st->raw = b->vw.raw;
     st->stored = b->vw.stored;
+    if (j->xpk[0] && xpk_available() && st->raw > st->stored) {
+        ABQ a = st->raw, s;
+        st->saved = s = st->raw - st->stored;
+        while (a > 40000000UL) { a >>= 1; s >>= 1; }      /* no 64-bit division */
+        st->savedpct = (ULONG)s * 100UL / (ULONG)a;
+    }
 
     ab_join(path, AB_PATHLEN, jobdir, "Job");
     if (!job_save(j, path)) rep_msg(rep, RL_WARN, "Cannot save a copy of the job settings in %s", path);
@@ -716,6 +722,12 @@ LONG backup_run(const Job *j, LONG mode, Report *rep, BackupStats *st)
         if (st->dropped)
             rep_msg(rep, RL_INFO, "%lu files are still there but no longer selected for the backup", st->dropped);
         rep_msg(rep, RL_INFO, "Read %s, stored %s in %ld volume(s) as %s-%c", s1, s2, (LONG)b->vw.vol, st->stamp, st->type);
+        if (st->saved) {
+            ab_sizestr(st->saved, s1, sizeof(s1));
+            rep_msg(rep, RL_INFO, "Compression (%s) saved %s, %lu%%", j->xpk, s1, st->savedpct);
+        } else if (j->xpk[0] && st->raw && xpk_available()) {
+            rep_msg(rep, RL_INFO, "Compression (%s) saved nothing", j->xpk);
+        }
         if (st->failed) rep_msg(rep, RL_INFO, "%lu object(s) could not be read (see above)", st->failed);
         rep_finish(rep);
     }

@@ -168,7 +168,7 @@ def t_full_restore():
     fill_tree(e.src, rng)
     e.job()
     rc, out = e.run(e.name, 'FULL')
-    assert 'Done:' in out, out
+    assert 'Done:' in out and 'Compression' not in out, out
     res = catalogs(e)
     assert len(res) == 1
     h, files = list(res.values())[0]
@@ -236,7 +236,13 @@ def t_compression_split():
         write(os.path.join(e.src, 'blob%d' % i), rnd_bytes(rng, 400000))
     write(os.path.join(e.src, 'huge'), rnd_bytes(rng, 1500000))      # bigger than a volume
     e.job(Compression='TEST', SplitSize=1)
-    e.run(e.name, 'FULL')
+    write(os.path.join(e.src, 'runs'), b'a' * 3000000)
+    rc, out = e.run(e.name, 'FULL')
+    import re
+    m = re.search(r'Compression \(TEST\) saved ([\d.]+) MB, (\d+)%', out)
+    raw = sum(os.path.getsize(os.path.join(dp, f)) for dp, ds, fs in os.walk(e.src) for f in fs if not os.path.islink(os.path.join(dp, f)))
+    kept = sum(os.path.getsize(os.path.join(e.jobdir, n)) for n in os.listdir(e.jobdir) if n[-3:].isdigit())
+    assert m and int(m.group(2)) == (raw - kept) * 100 // raw and abs(float(m.group(1)) - (raw - kept) / 1048576) < .11, (out, raw, kept)
     vols = sorted(n for n in os.listdir(e.jobdir) if len(n) > 4 and n[-4] == '.' and n[-3:].isdigit())
     assert len(vols) >= 4, vols
     for v in vols:

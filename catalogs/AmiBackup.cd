@@ -587,3 +587,6 @@ An exact copy would delete %lu files and %lu directories (see the log).
 MSG_EXACT_RESET
 \n\nThe system disk was restored: reset the Amiga now.
 ;
+MSG_DONE_SAVED
+ Compression saved %s (%lu%%).
+;

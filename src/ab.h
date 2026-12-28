@@ -427,6 +427,8 @@ typedef struct {
     ULONG dropped;                  /* still there, but no longer selected */
     ABQ   raw;                      /* bytes read                   */
     ABQ   stored;                   /* bytes in the archive         */
+    ABQ   saved;                    /* by compression, 0 = nothing  */
+    ULONG savedpct;
     char  stamp[AB_STAMPLEN];
     UBYTE type;
 } BackupStats;
