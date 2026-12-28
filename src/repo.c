@@ -107,6 +107,7 @@ BOOL repo_list(const char *jobdir, BakList *l, BOOL sizes)
         b->type = t;
         b->start = h->start;
         b->files = count;
+        ab_strlcpy(b->xpk, h->xpk, sizeof(b->xpk));
     }
     mem_free(h);
     for (i = 1; i < l->n; i++)                       /* oldest first */

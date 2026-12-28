@@ -93,12 +93,12 @@ static LONG list_backups(const char *jobdir, Report *rep)
     LONG i;
     if (!repo_list(jobdir, &l, TRUE)) { rep_msg(rep, RL_ERROR, "Cannot read %s", jobdir); return RETURN_ERROR; }
     if (!l.n) { outf("No backups in %s\n", jobdir); repo_free(&l); return RETURN_OK; }
-    outf("Backup           Type          Files       Size  Volumes  Set\n");
+    outf("Backup           Type          Files       Size  Volumes  Packed  Set\n");
     for (i = 0; i < l.n; i++) {
         char s[32];
         ab_sizestr((ABQ)l.b[i].kb * 1024, s, sizeof(s));
-        outf("%s  %-11s %8lu %10s  %7ld  %s\n", l.b[i].stamp, l.b[i].type == 'F' ? "Full" : "Incremental",
-             l.b[i].files, s, (LONG)l.b[i].vols, l.b[i].setstamp);
+        outf("%s  %-11s %8lu %10s  %7ld  %-6s  %s\n", l.b[i].stamp, l.b[i].type == 'F' ? "Full" : "Incremental",
+             l.b[i].files, s, (LONG)l.b[i].vols, l.b[i].xpk[0] ? l.b[i].xpk : "no", l.b[i].setstamp);
     }
     repo_free(&l);
     return RETURN_OK;

@@ -242,6 +242,13 @@ def t_compression_split():
     m = re.search(r'Compression \(TEST\) saved ([\d.]+) MB, (\d+)%', out)
     raw = sum(os.path.getsize(os.path.join(dp, f)) for dp, ds, fs in os.walk(e.src) for f in fs if not os.path.islink(os.path.join(dp, f)))
     kept = sum(os.path.getsize(os.path.join(e.jobdir, n)) for n in os.listdir(e.jobdir) if n[-3:].isdigit())
+    e.job(SplitSize=1); e.later(days=1); e.run(e.name, 'INCREMENTAL')
+    rows = e.run(e.name, 'LIST')[1].splitlines()
+    assert ' TEST ' in rows[1] and ' no ' in rows[2], rows
+    out2 = e.run(e.name, 'RESTORE', 'CHECK', 'BACKUP=20261201')[1]
+    assert 'packed with XPK TEST' in out2, out2
+    for n in os.listdir(e.jobdir):                  # the incremental is not looked at below
+        if '-I.' in n: os.remove(os.path.join(e.jobdir, n))
     assert m and int(m.group(2)) == (raw - kept) * 100 // raw and abs(float(m.group(1)) - (raw - kept) / 1048576) < .11, (out, raw, kept)
     vols = sorted(n for n in os.listdir(e.jobdir) if len(n) > 4 and n[-4] == '.' and n[-3:].isdigit())
     assert len(vols) >= 4, vols

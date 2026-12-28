@@ -96,7 +96,7 @@ def main():
 
     # restore tree: roots A and B/Music.  Open A: A, Docs, junk.bak, top.txt
     p2 = ['gadid %d' % MAIN_INCR] + shot('after_incr')
-    p2 += ['gadid %d' % MAIN_RESTORE] + shot('restore')
+    p2 += ['gadid %d' % MAIN_RESTORE, 'expect XPK TEST'] + shot('restore')
     p2 += ['gadid %d' % RS_FILES] + key(RIGHT) + key(DOWN) + [SPACE] + shot('restore_tree')
     p2 += ['gadid %d' % TREE_DONE]
     # picker rows: A, B, Z -> Z, New drawer "out", OK

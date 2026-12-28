@@ -1375,7 +1375,7 @@ static BOOL restore_window(struct Gui *g, const char *jobname, char *fromdir)
     BakList l;
     struct List bl;
     struct Node *bn = NULL;
-    char (*bt)[80] = NULL;
+    char (*bt)[100] = NULL;
     struct Rest *r = (struct Rest *)AllocVec(sizeof(struct Rest), MEMF_PUBLIC | MEMF_CLEAR);
     struct Window *w = NULL;
     char title[80];          /* Intuition keeps the title pointer: must outlive w */
@@ -1404,7 +1404,7 @@ static BOOL restore_window(struct Gui *g, const char *jobname, char *fromdir)
     }
     job_init(rules);
     bn = (struct Node *)AllocVec(sizeof(struct Node) * (ULONG)l.n, MEMF_PUBLIC | MEMF_CLEAR);
-    bt = AllocVec(80 * (ULONG)l.n, MEMF_PUBLIC | MEMF_CLEAR);
+    bt = AllocVec(100 * (ULONG)l.n, MEMF_PUBLIC | MEMF_CLEAR);
     if (!bn || !bt) goto out;
     init_list(&bl);
     for (i = l.n - 1; i >= 0; i--) {                       /* newest first */
@@ -1413,8 +1413,8 @@ static BOOL restore_window(struct Gui *g, const char *jobname, char *fromdir)
         ab_datestr(&l.b[i].start, d, sizeof(d));
         d[16] = 0;
         ab_sizestr((ABQ)l.b[i].kb * 1024, s, sizeof(s));
-        snprintf(bt[k], 80, "%s  %-11s %7lu %s %10s", d, l.b[i].type == 'F' ? GS(MSG_FULL) : GS(MSG_INCREMENTAL),
-                 l.b[i].files, GS(MSG_FILES), s);
+        snprintf(bt[k], 100, "%s  %-11s %7lu %s %10s  %s%s", d, l.b[i].type == 'F' ? GS(MSG_FULL) : GS(MSG_INCREMENTAL),
+                 l.b[i].files, GS(MSG_FILES), s, l.b[i].xpk[0] ? "XPK " : GS(MSG_RESTORE_NOTPACKED), l.b[i].xpk);
         bn[k].ln_Name = bt[k];
         AddTail(&bl, &bn[k]);
     }
@@ -1430,7 +1430,7 @@ static BOOL restore_window(struct Gui *g, const char *jobname, char *fromdir)
     pad = g->fh >= 12 ? 6 : 4;
     rest_need(g, pad, 8, &nw, &nh);
     if (nh + by > g->scr->Height) rest_need(g, 2, 8, &nw, &nh);
-    nw = wmax(wmax(nw, 60 * g->cw) + bx, 620);
+    nw = wmax(wmax(nw, 72 * g->cw) + bx, 620);
     nh += by;
     if (g->rs_w) { nw = g->rs_w; nh = g->rs_h; }
     w = open_win_size(g, title, nw, nh);

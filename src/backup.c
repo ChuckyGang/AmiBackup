@@ -580,7 +580,7 @@ LONG backup_run(const Job *j, LONG mode, Report *rep, BackupStats *st)
         h->type = st->type;
         h->start = now;
         ab_strlcpy(h->job, j->name, sizeof(h->job));
-        ab_strlcpy(h->xpk, j->xpk, sizeof(h->xpk));
+        if (j->xpk[0] && xpk_available()) ab_strlcpy(h->xpk, j->xpk, sizeof(h->xpk));   /* else it is stored plain */
         if (b->full) {
             ab_strlcpy(h->setstamp, st->stamp, sizeof(h->setstamp));
             h->nbak = 1;

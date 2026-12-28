@@ -590,3 +590,6 @@ MSG_EXACT_RESET
 MSG_DONE_SAVED
  Compression saved %s (%lu%%).
 ;
+MSG_RESTORE_NOTPACKED
+not packed
+;

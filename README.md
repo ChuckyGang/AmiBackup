@@ -112,7 +112,8 @@ If the Amiga's clock is not set (before 2026) or is behind the job's last
 backup, AmiBackup asks before it makes the backup. Backups from the Shell
 and the scheduler are made anyway, with a warning in the log.
 
-**Restore...** lists the job's backups, newest first. **Files...** opens
+**Restore...** lists the job's backups, newest first. Each line tells if the
+backup is packed, and with which XPK packer (needed to restore it). **Files...** opens
 the same kind of tree on the backup's snapshot to choose what to restore
 (default: everything). You restore
 to the original places or to a directory of your choice. **Check first**

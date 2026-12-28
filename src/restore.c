@@ -396,7 +396,8 @@ static LONG do_restore(const RestoreOpts *o, Report *rep)
             char dt[40], vn[AB_NAMELEN];
             ULONG dt2 = 0, bs;
             ab_datestr(&h->start, dt, sizeof(dt));
-            rep_msg(rep, RL_INFO, "%s backup %s of %s (%s)", h->type == 'F' ? "Full" : "Incremental", h->stamp, h->job, dt);
+            rep_msg(rep, RL_INFO, "%s backup %s of %s (%s), %s%s", h->type == 'F' ? "Full" : "Incremental", h->stamp, h->job, dt,
+                    h->xpk[0] ? "packed with XPK " : "not packed", h->xpk);
             for (n = 0; n < h->nsrc; n++)
                 srcmax[n] = (!o->to && plat_volinfo(h->src[n].spec, vn, sizeof(vn), &dt2, &bs) && old_ffs(dt2)) ? 30 : 107;
             if (o->to) {

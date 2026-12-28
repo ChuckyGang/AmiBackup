@@ -368,6 +368,7 @@ typedef struct {
     ULONG  files;
     ULONG  kb;                   /* size of its volumes                */
     UWORD  vols;
+    char   xpk[6];               /* packed with, empty = not packed    */
 } BakInfo;
 
 typedef struct {
