@@ -844,7 +844,7 @@ static WORD ed_sec_sched(Ed *e, WORD x, WORD y, WORD w)
 /* the skip list, its label above it: ".lha, .jpg, #?.bak" */
 static WORD ed_sec_skip(Ed *e, WORD x, WORD y, WORD w)
 {
-    y += e->fh + 2;
+    y += e->fh + 6;                                        /* GadTools puts the label 4 above */
     ed_str(e, ES_SKIP, PLACETEXT_ABOVE, x, y, w);
     y += e->rh + e->pad;
     ed_chk(e, EC_TITLEBAR, x, y);

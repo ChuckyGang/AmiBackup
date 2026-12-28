@@ -794,6 +794,32 @@ def t_scripts():
     j = open(os.path.join(e.jobs, 'Test.job')).read()
     assert 'ScriptBefore=no-such-command-here' in j
 
+def t_log_why():
+    div = '-' * 50
+    e = Env('why'); write(e.src + '/a', b'a')
+    e.job(FullEvery=7, FullDay='Mon', KeepFull=0)
+    def run(now, kind='AUTO'):
+        e.now = now; return e.run(e.name, kind)[1]
+    assert 'Full, because there is no full backup yet' in run('2026-12-27 20:00:00')
+    assert 'Full, because it is Monday' in run('2026-12-28 22:00:00')
+    assert "Incremental, because today's full backup is already made; the next full one is due 2027-01-04" in run('2026-12-28 22:40:00')
+    assert 'Incremental, because no full backup is due today; the next full one is due 2027-01-04' in run('2026-12-30 22:40:00')
+    assert 'because' not in run('2026-12-30 23:00:00', 'INCREMENTAL') + run('2026-12-30 23:10:00', 'FULL')
+    e.job(FullEvery=7, KeepFull=0)
+    assert 'Full, because the last full backup is 8 days old' in run('2027-01-07 01:00:00')
+    e.job(FullEvery=0, KeepFull=0)
+    assert 'only by hand' in run('2027-01-08 01:00:00')
+    e.run(e.name, 'VERIFY')
+    log = open(os.path.join(e.jobdir, 'AmiBackup.log')).read()
+    assert log.count(div) == log.count('=== ') == 9, log              # one above each run
+    assert all(x.startswith('=== ') for x in log.split(div + '\n')[1:]), log
+    # a before script belongs to its backup: one divider, above the script
+    e.job(FullEvery=0, KeepFull=0, ScriptBefore='echo hello', ScriptAfter='echo bye')
+    os.remove(os.path.join(e.jobdir, 'AmiBackup.log'))
+    run('2027-01-09 01:00:00'); run('2027-01-10 01:00:00')
+    log = open(os.path.join(e.jobdir, 'AmiBackup.log')).read()
+    assert log.count(div) == 2 and all(x.startswith('Script before') for x in log.split(div + '\n')[1:]), log
+
 def t_titlebar():
     e = Env('titlebar'); fill_tree(e.src, random.Random(5), 10)
     log = os.path.join(e.root, 'bar'); env = {'AMIBACKUP_BARLOG': log}

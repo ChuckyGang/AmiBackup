@@ -74,6 +74,8 @@ CHANGES
  0.5  Restore can make an exact copy, also of the system disk: files that
       are not in the backup are deleted, after a warning.
       The log tells which files were deleted since the last backup.
+      It also tells why an automatic backup is full or incremental, and has
+      a line between the runs.
       Prune lets you choose which backups to delete.
       Tells how much space compression saved, how each backup is packed,
       and what to install when XPK is missing.

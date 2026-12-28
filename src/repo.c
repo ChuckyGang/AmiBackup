@@ -422,7 +422,7 @@ BOOL joblog_begin(const char *jobdir, Report *rep, const char *what)
     if (!rep->log) return FALSE;
     plat_now(&now);
     ab_datestr(&now, dt, sizeof(dt));
-    rep_msg(rep, RL_INFO, "");
+    rep_divider(rep);
     rep_msg(rep, RL_INFO, "=== %s, %s ===", what, dt);
     return TRUE;
 }

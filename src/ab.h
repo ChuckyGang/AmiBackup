@@ -86,10 +86,12 @@ struct Report {
     BOOL   quiet;               /* no RL_INFO on the console        */
     BOOL   verbose;             /* also RL_DEBUG                    */
     BOOL   bar;                 /* also show it in the Workbench title bar */
+    BOOL   divided;             /* the divider for this run is written */
     BOOL   stopped;             /* rep_aborted() said yes (job_run resets it) */
     Progress prog;
 };
 void rep_msg(Report *r, LONG level, const char *fmt, ...);
+void rep_divider(Report *r);   /* the line between two runs in the log */
 /* Progress, in this order: rep_begin; rep_count for everything that will be
  * dealt with, or rep_total when only the number of objects is known; rep_run.
  * Then for every object rep_end, for a file with contents rep_file and

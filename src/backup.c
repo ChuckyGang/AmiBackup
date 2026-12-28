@@ -484,6 +484,37 @@ BOOL backup_full_due(const Job *j, const BakList *l, const ABDate *now)
     return FALSE;
 }
 
+/* Why an automatic backup is full or incremental, for the log. */
+static void say_why(const Job *j, const BakList *l, const ABDate *now, BOOL full, Report *rep)
+{
+    static const char *const day[7] = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
+    const ABDate *last = NULL;
+    char dt[40];
+    BOOL today;
+    LONG i;
+    for (i = l->n - 1; i >= 0 && !last; i--) if (l->b[i].type == 'F') last = &l->b[i].start;
+    if (full) {
+        if (!last) rep_msg(rep, RL_INFO, "Full, because there is no full backup yet");
+        else if (j->fullday >= 0 && ab_weekday(now) == j->fullday)
+            rep_msg(rep, RL_INFO, "Full, because it is %s", day[j->fullday]);
+        else rep_msg(rep, RL_INFO, "Full, because the last full backup is %ld days old", (LONG)(now->days - last->days));
+        return;
+    }
+    if (!last) return;
+    today = j->fullday >= 0 && ab_weekday(now) == j->fullday && last->days == now->days;
+    for (i = 1; i <= 7 + (LONG)j->fullevery; i++) {
+        ABDate d = *now;
+        d.days += (ULONG)i;
+        if (!backup_full_due(j, l, &d)) continue;
+        ab_datestr(&d, dt, sizeof(dt));
+        dt[10] = 0;
+        rep_msg(rep, RL_INFO, "Incremental, because %s; the next full one is due %s",
+                today ? "today's full backup is already made" : "no full backup is due today", dt);
+        return;
+    }
+    rep_msg(rep, RL_INFO, "Incremental, because this job makes full backups only by hand");
+}
+
 /* ---- the run ------------------------------------------------------- */
 LONG backup_run(const Job *j, LONG mode, Report *rep, BackupStats *st)
 {
@@ -605,8 +636,10 @@ LONG backup_run(const Job *j, LONG mode, Report *rep, BackupStats *st)
     {
         char dt[40];
         ab_datestr(&now, dt, sizeof(dt));
-        rep_msg(rep, RL_INFO, "");
+        rep_divider(rep);
         rep_msg(rep, RL_INFO, "=== %s backup of %s, %s ===", b->full ? "Full" : "Incremental", j->name, dt);
+        if (mode == BK_AUTO && b->full == backup_full_due(j, &list, &clock)) say_why(j, &list, &clock, b->full, rep);
+        else if (mode == BK_INCR && !list.n) rep_msg(rep, RL_INFO, "Full, because there is no backup yet");
         i = repo_clock(&list, &clock);
         if (i != CLK_OK) {
             char lt[40];
@@ -863,6 +896,8 @@ LONG job_run(const Job *j, LONG mode, Report *rep, BackupStats *st)
     if (j->before[0]) {
         LONG src;
         log = script_log(j, rep, &old);
+        rep_divider(rep);
+        if (rep) rep->divided = TRUE;                 /* the backup below belongs to it */
         src = run_script(j, "before", j->before, type, "", rep);
         if (src >= RETURN_ERROR) rep_msg(rep, RL_ERROR, "The backup of %s was not made", j->name);
         script_log_end(rep, log, old);
@@ -884,6 +919,7 @@ LONG job_run(const Job *j, LONG mode, Report *rep, BackupStats *st)
         if (arc >= RETURN_ERROR && rc < RETURN_ERROR) rc = RETURN_ERROR;
         else if (arc >= RETURN_WARN && rc < RETURN_WARN) rc = RETURN_WARN;
     }
+    if (rep) rep->divided = FALSE;
     if (rep && rep->bar) { plat_bar_end(); rep->bar = FALSE; }
     return rc;
 }

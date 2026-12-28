@@ -24,6 +24,13 @@ void rep_msg(Report *r, LONG level, const char *fmt, ...)
     if (r->msg) r->msg(r, level, buf);
 }
 
+void rep_divider(Report *r)
+{
+    if (r && r->divided) return;
+    rep_msg(r, RL_INFO, "");
+    rep_msg(r, RL_INFO, "--------------------------------------------------");
+}
+
 /* ---- progress --------------------------------------------------------- */
 #define SHOW_TICKS  10          /* between two calls of the callback      */
 #define SPEED_TICKS 150         /* the speed is measured over 3 seconds   */
