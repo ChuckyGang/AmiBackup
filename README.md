@@ -33,12 +33,17 @@ and the Linux window. Click **Releases** on that page, then
 * **Full and incremental backups.** A full backup saves everything. An
   incremental saves only what changed since the backup before it, which
   is found by comparing with the previous catalog (size, date, protection,
-  comment), not by Archive bits. Optionally it also reads unchanged-looking
+  comment), not by Archive bits. The log names what was deleted since the
+  last backup. Optionally it also reads unchanged-looking
   files and compares checksums.
 * **Restore from any date.** Every backup's catalog is a complete snapshot
   of the source at that moment. Pick a backup (or a date) and AmiBackup
   takes each file from whichever earlier backup holds it. Files deleted
-  since then come back; files created later are left alone.
+  since then come back; files created later are left alone, unless you
+  ask for an exact copy.
+* **Exact restore, also of the system disk.** Makes a disk the same as the
+  backup: replaces what differs and deletes what is not in the backup,
+  after a warning with the number of files.
 * **Everything a file has.** Restored files get back their protection
   bits (including h/s/p/a), comments, dates, soft and hard links, and
   owner on v39+ filesystems. Directory dates are restored too.
@@ -113,6 +118,27 @@ to the original places or to a directory of your choice. **Check first**
 reads everything without writing, to see whether the archive is sound
 and what would happen.
 
+**Exact copy** (under **Existing files**: *Exact copy (deletes)*) makes the
+target the same as the backup, also `SYS:` while the system runs from it.
+Files that are not in the backup are **deleted**, files that differ are
+replaced, files that are right already are not touched.
+
+* AmiBackup first counts what it would delete and asks. **Check first**
+  only lists it in the log (**View log**).
+* For the disk the system runs from there is a second warning: close all
+  programs and all open files first. A file in use cannot be replaced or
+  deleted; the log names it, and you can run the restore again. Reset the
+  Amiga afterwards.
+* Not deleted: what the job leaves out (unticked, the skip list, the size
+  limit; as the settings were at the job's last backup), what you untick
+  for this restore, the backups themselves, and AmiBackup's job settings.
+* A file the backup could not read ("not backed up" in the log of that
+  backup) is not in the backup either, so it **is** deleted. Look at the
+  list first if a backup ended with warnings.
+* Nothing is changed if the catalog is damaged or an archive volume is
+  missing. A file is replaced only after its new version is written
+  completely, unless the disk has no room for both.
+
 **Disaster recovery** (a new install, or another machine): no job is
 needed. Click **Restore...** and pick the backup disk, or a directory on
 it. AmiBackup looks there and two directory levels down; if it finds the
@@ -156,7 +182,7 @@ AmiBackup <job> FULL | INCREMENTAL | AUTO
 AmiBackup <job> LIST
 AmiBackup <job> CONTENTS [BACKUP=<stamp>|DATE=<date>] [<path or pattern>]
 AmiBackup <job> RESTORE [BACKUP=<stamp>|DATE=<date>] [<path>...]
-                TO=<dir> | ORIGINAL  [OVERWRITE=NEVER|OLDER|ALWAYS] [CHECK]
+                TO=<dir> | ORIGINAL  [OVERWRITE=NEVER|OLDER|ALWAYS | EXACT [FORCE]] [CHECK]
 AmiBackup <job> VERIFY [BACKUP=<stamp>|DATE=<date>]
 AmiBackup <job> PRUNE
 AmiBackup FROM=<destination>/<job name> IMPORT
@@ -167,6 +193,9 @@ AmiBackup SCHEDULER [CX_POPKEY=<hotkey>] [CX_POPUP]
 `AUTO` does what the scheduler would: a full backup when one is due,
 otherwise an incremental. Dates: `2026-12-18` or `"2026-12-18 14:30"`, which
 picks the newest backup made by then.
+
+`EXACT` is the exact copy described above. Without `FORCE` it only lists
+what it would delete.
 
 **Disaster recovery** in the Shell: after a reinstall the job settings are
 gone, so point AmiBackup at the job directory instead of using a job name:
@@ -219,7 +248,7 @@ English only.
 `python3 test/enginetest.py` runs the engine on Linux directories. It
 covers full backups and restores, incrementals with changed, new and deleted files, scheduling rules, compression and splitting, include/exclude
 selection, pruning, interrupted backups, unreadable files, the
-contents check, restore options, several sources, damaged archives, the
+contents check, restore options, exact restores, several sources, damaged archives, the
 Shell commands, and a random-change fuzz. After every backup,
 `test/abformat.py` reads the result as an independent implementation of
 FORMAT.md.

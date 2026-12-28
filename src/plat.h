@@ -77,6 +77,9 @@ BOOL  plat_readlink(const char *path, UBYTE type, char *buf, LONG size);
 /* Canonical full path of an existing object ("Workbench:Devs"). */
 BOOL  plat_fullpath(const char *path, char *buf, LONG size);
 
+/* The volume the system runs from ("Workbench:").  FALSE if not known. */
+BOOL  plat_sysvolume(char *buf, LONG size);
+
 BOOL  plat_exists(const char *path);
 BOOL  plat_mkdir(const char *path);              /* TRUE if it exists afterwards */
 BOOL  plat_delete(const char *path);

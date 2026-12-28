@@ -5,6 +5,7 @@
  *   AmiBackup <job> LIST                             the backups
  *   AmiBackup <job> CONTENTS [BACKUP=|DATE=] [<path or pattern>]
  *   AmiBackup <job> RESTORE  [BACKUP=|DATE=] [<path>...] TO=<dir>|ORIGINAL [OVERWRITE=NEVER|OLDER|ALWAYS] [CHECK]
+ *   AmiBackup <job> RESTORE  ... EXACT [FORCE]        also delete what is not in the backup
  *   AmiBackup <job> VERIFY   [BACKUP=|DATE=]
  *   AmiBackup <job> PRUNE
  *   AmiBackup JOBS                                   the jobs on this machine
@@ -30,10 +31,10 @@
 
 #define TEMPLATE "JOB,FULL/S,INCREMENTAL=INCR/S,AUTO/S,LIST/S,CONTENTS/S,RESTORE/S,VERIFY/S,PRUNE/S," \
                  "BACKUP/K,DATE/K,TO/K,ORIGINAL/S,OVERWRITE/K,CHECK/S,FROM/K,JOBS/S,SCHEDULER/S,STOP/S," \
-                 "QUIET/S,VERBOSE/S,CX_POPKEY/K,CX_POPUP/S,IMPORT/S,FILES/M"
+                 "QUIET/S,VERBOSE/S,CX_POPKEY/K,CX_POPUP/S,IMPORT/S,EXACT/S,FORCE/S,FILES/M"
 enum { A_JOB, A_FULL, A_INCR, A_AUTO, A_LIST, A_CONTENTS, A_RESTORE, A_VERIFY, A_PRUNE,
        A_BACKUP, A_DATE, A_TO, A_ORIGINAL, A_OVERWRITE, A_CHECK, A_FROM, A_JOBS, A_SCHEDULER, A_STOP,
-       A_QUIET, A_VERBOSE, A_POPKEY, A_POPUP, A_IMPORT, A_FILES, A_COUNT };
+       A_QUIET, A_VERBOSE, A_POPKEY, A_POPUP, A_IMPORT, A_EXACT, A_FORCE, A_FILES, A_COUNT };
 
 static void outf(const char *fmt, ...)
 {
@@ -53,6 +54,8 @@ static void usage(void)
          "       AmiBackup <job> CONTENTS [BACKUP=<stamp>|DATE=<date>] [<path or pattern>]\n"
          "       AmiBackup <job> RESTORE [BACKUP=<stamp>|DATE=<date>] [<path>...]\n"
          "                 TO=<dir> | ORIGINAL  [OVERWRITE=NEVER|OLDER|ALWAYS] [CHECK]\n"
+         "                 EXACT: an exact copy, DELETES what is not in the backup.\n"
+         "                 Only lists it unless FORCE is given too\n"
          "       AmiBackup <job> VERIFY [BACKUP=<stamp>|DATE=<date>]\n"
          "       AmiBackup <job> PRUNE\n"
          "       AmiBackup JOBS | STOP\n"
@@ -219,6 +222,7 @@ LONG cli_run(void)
         else outf("%ld set(s) deleted.\n", repo_prune(jobdir, job->keepfull, &rep));
     } else if (args[A_RESTORE]) {
         RestoreOpts o;
+        RestoreStats rst;
         Job sel;
         const char *ow = (const char *)args[A_OVERWRITE];
         memset(&o, 0, sizeof(o));
@@ -238,6 +242,12 @@ LONG cli_run(void)
             else if (!ab_stricmp(ow, "ALWAYS")) o.overwrite = OW_ALWAYS;
             else if (ab_stricmp(ow, "NEVER")) { outf("OVERWRITE= takes NEVER, OLDER or ALWAYS.\n"); rc = RETURN_ERROR; goto done; }
         }
+        if (args[A_EXACT]) {
+            if (ow) { outf("EXACT replaces what differs: do not give OVERWRITE= with it.\n"); rc = RETURN_ERROR; goto done; }
+            o.overwrite = OW_EXACT;
+            if (!args[A_FORCE]) o.check_only = TRUE;
+        }
+        o.st = &rst;
         job_init(&sel);
         if (files && files[0]) {
             LONG k;
@@ -252,6 +262,14 @@ LONG cli_run(void)
         }
         rc = restore_run(&o, &rep);
         job_free(&sel);
+        if (args[A_EXACT] && o.check_only && rc < RETURN_ERROR) {
+            outf("\nNothing was changed. WARNING: with FORCE, %lu files and %lu directories that are\n"
+                 "not in the backup are DELETED, and files that differ are replaced.\n", rst.delfiles, rst.deldirs);
+            if (rst.system) outf("This is the disk the system runs from: close ALL programs and open files first,\n"
+                                 "and reset the machine afterwards.\n");
+        } else if (args[A_EXACT] && rst.system && !o.check_only) {
+            outf("The disk the system runs from was restored: reset the machine now.\n");
+        }
     } else {
         usage();
         rc = RETURN_WARN;

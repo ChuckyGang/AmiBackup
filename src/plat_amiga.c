@@ -191,6 +191,15 @@ BOOL plat_fullpath(const char *path, char *buf, LONG size)
     return ok;
 }
 
+BOOL plat_sysvolume(char *buf, LONG size)
+{
+    char *p;
+    if (!plat_fullpath("SYS:", buf, size)) return FALSE;
+    p = ab_strchr(buf, ':');
+    if (p) p[1] = 0;
+    return p != NULL;
+}
+
 BOOL plat_exists(const char *path)
 {
     BPTR lock = Lock((STRPTR)path, SHARED_LOCK);

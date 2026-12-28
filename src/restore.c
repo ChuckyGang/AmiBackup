@@ -127,6 +127,236 @@ static BOOL copy_file(const char *from, const char *to)
     return ok;
 }
 
+/* ---- OW_EXACT: deleting what the backup does not have ------------------ */
+typedef struct {
+    const RestoreOpts *o;
+    const CatHdr *h;
+    Report  *rep;
+    RestoreStats *st;
+    Select   sel;                      /* selected for this restore        */
+    Job      job;                      /* the settings saved with the backups */
+    Select   jobsel;                   /* what the job backs up            */
+    Catalog  c;                        /* read alongside, like in backup.c */
+    CatRec  *r;
+    BOOL     more, fatal;
+    UWORD    src;
+    char     root[AB_PATHLEN];         /* where the source goes            */
+    char     canon[AB_PATHLEN];
+    char     keep[2][AB_PATHLEN];      /* the backups, the job settings    */
+    ULONG    failed, inuse;
+} Exact;
+
+static BOOL ex_seek(Exact *x, const char *path)
+{
+    while (x->more) {
+        LONG c = ab_reccmp(x->r->src, x->r->path, x->src, path), n;
+        if (c >= 0) return c == 0;
+        n = cat_next(&x->c, x->r);
+        x->more = n > 0;
+        if (n < 0) { x->fatal = TRUE; rep_msg(x->rep, RL_ERROR, "The catalog is damaged"); }
+    }
+    return FALSE;
+}
+
+/* Delete one object; FALSE if it is still there. */
+static BOOL ex_delete(Exact *x, const char *full, BOOL dir)
+{
+    if (x->o->check_only) {
+        rep_msg(x->rep, RL_INFO, "Would delete: %s%s", full, dir ? " (directory)" : "");
+    } else if (plat_delete(full)) {
+        rep_msg(x->rep, RL_INFO, "Deleted: %s%s", full, dir ? " (directory)" : "");
+    } else {
+        char t[100];
+        LONG e = plat_ioerr();
+        plat_errtext(e, t, sizeof(t));
+        rep_msg(x->rep, RL_ERROR, "Cannot delete %s (%s)", full, t);
+        x->failed++;
+        if (e == ABERR_IN_USE) x->inuse++;
+        return FALSE;
+    }
+    if (dir) x->st->deldirs++; else x->st->delfiles++;
+    return TRUE;
+}
+
+/* Go through the target directory rel.  Returns how many objects in it
+ * stay.  Links are deleted, never followed. */
+static ULONG ex_walk(Exact *x, const char *rel)
+{
+    DList d;
+    ULONG kept = 0;
+    LONG i, k, err;
+    char *relchild = (char *)mem_alloc(AB_PATHLEN * 4 + sizeof(PInfo)), *full, *orig, *canon;
+    PInfo *pi;
+    if (!relchild) { x->fatal = TRUE; rep_msg(x->rep, RL_ERROR, "Out of memory"); return 1; }
+    full = relchild + AB_PATHLEN;
+    orig = full + AB_PATHLEN;
+    canon = orig + AB_PATHLEN;
+    pi = (PInfo *)(canon + AB_PATHLEN);
+    memset(&d, 0, sizeof(d));
+    ab_join(full, AB_PATHLEN, x->root, rel);
+    err = plat_scandir(full, dlist_fn, &d);
+    if (d.nomem) {
+        x->fatal = TRUE;
+        rep_msg(x->rep, RL_ERROR, "Out of memory reading the directory %s", full);
+        kept = 1;
+    } else if (err) {
+        char t[100];
+        plat_errtext(err, t, sizeof(t));
+        rep_msg(x->rep, RL_WARN, "Cannot read the directory %s (%s) - nothing is deleted in it", full, t);
+        kept = 1;
+    } else {
+        dlist_sort(&d);
+        for (i = 0; i < d.n && !x->fatal; i++) {
+            const DEnt *e = &d.e[i];
+            BOOL there, below = FALSE, dir = e->type == REC_DIR, mine, holds = FALSE;
+            if (rep_aborted(x->rep)) { x->fatal = TRUE; rep_msg(x->rep, RL_ERROR, "Stopped"); break; }
+            ab_join(relchild, AB_PATHLEN, rel, e->name);
+            if (!rel[0]) ab_strlcpy(relchild, e->name, AB_PATHLEN);
+            ab_join(full, AB_PATHLEN, x->root, relchild);
+            ab_join(orig, AB_PATHLEN, x->h->src[x->src].spec, relchild);
+            ab_join(canon, AB_PATHLEN, x->canon, relchild);
+            for (k = 0; k < 2; k++) {
+                if (!x->keep[k][0]) continue;
+                if (sel_covers(x->keep[k], canon)) break;
+                if (dir && sel_covers(canon, x->keep[k])) holds = TRUE;
+            }
+            if (k < 2) { kept++; continue; }              /* the backups themselves */
+            there = ex_seek(x, relchild);
+            if (x->fatal) break;
+            mine = sel_path(&x->sel, orig, &below) == SEL_INCLUDE;
+            if (there) {
+                UBYTE t = x->r->type;
+                /* another kind of object in the place of this one? */
+                BOOL clash = mine && (dir != (t == REC_DIR) || (t == REC_FILE && (e->type == REC_SOFTLINK || e->type == REC_HARDDIR)));
+                if (!clash) {
+                    if (dir) ex_walk(x, relchild);
+                    kept++;
+                    continue;
+                }
+            } else {
+                /* not in the backup: because the job leaves it out? */
+                BOOL jbelow = FALSE;
+                memset(pi, 0, sizeof(*pi));
+                ab_strlcpy(pi->name, e->name, sizeof(pi->name));
+                pi->type = e->type; pi->size = e->size; pi->prot = e->prot; pi->date = e->date;
+                if (sel_path(&x->jobsel, orig, &jbelow) == SEL_EXCLUDE) mine = FALSE;
+                if (sel_filtered(&x->jobsel, orig, pi)) { kept++; continue; }
+                if (!mine && !(dir && (below || jbelow))) { kept++; continue; }
+            }
+            if (dir && ex_walk(x, relchild)) { kept++; continue; }
+            if (x->fatal) break;
+            ab_join(full, AB_PATHLEN, x->root, relchild);
+            if (!mine || holds || !ex_delete(x, full, dir)) kept++;
+        }
+    }
+    dlist_free(&d);
+    mem_free(relchild);
+    return x->fatal ? 1 : kept;
+}
+
+/* The first part of an exact restore.  nrec: records of each source in the
+ * catalog.  FALSE: it was stopped, or must not go on. */
+static BOOL exact_delete(const RestoreOpts *o, const CatHdr *h, const ULONG *nrec, RestoreStats *st, ULONG *failed, ULONG *inuse, Report *rep)
+{
+    Exact *x = (Exact *)mem_alloc(sizeof(Exact));
+    CatHdr *h2 = (CatHdr *)mem_alloc(sizeof(CatHdr));
+    CatRec *r = (CatRec *)mem_alloc(sizeof(CatRec)), *top = (CatRec *)mem_alloc(sizeof(CatRec));
+    char *p = (char *)mem_alloc(AB_PATHLEN);
+    BOOL ok = FALSE;
+    if (!x || !h2 || !r || !top || !p) { rep_msg(rep, RL_ERROR, "Out of memory"); goto out; }
+    x->o = o; x->h = h; x->rep = rep; x->st = st; x->r = r;
+    job_init(&x->job);
+    ab_join(p, AB_PATHLEN, o->jobdir, "Job");
+    if (!job_load(&x->job, p)) {
+        rep_msg(rep, RL_ERROR, "Cannot read %s: without it there is no telling what the backup left out on purpose. Nothing was changed", p);
+        goto out;
+    }
+    sel_init(&x->jobsel, &x->job, TRUE);
+    sel_init(&x->sel, o->sel, o->sel ? o->sel_default : TRUE);
+    if (!plat_fullpath(o->jobdir, x->keep[0], AB_PATHLEN)) x->keep[0][0] = 0;
+    if (!plat_fullpath(plat_jobdir(), x->keep[1], AB_PATHLEN)) x->keep[1][0] = 0;
+    if (!open_snapshot(o->jobdir, o->stamp, &x->c, h2, rep)) goto out;
+    x->more = cat_next(&x->c, r) > 0;
+    for (x->src = 0; x->src < h->nsrc && !x->fatal; x->src++) {
+        top->src = x->src;                               /* the source itself */
+        dest_path(o, h, top, x->root, sizeof(x->root));
+        if (!plat_exists(x->root)) continue;             /* nothing there yet */
+        if (!nrec[x->src]) {
+            rep_msg(rep, RL_WARN, "The backup has nothing of %s (was it not available?) - nothing is deleted there", h->src[x->src].spec);
+            continue;
+        }
+        if (!plat_fullpath(x->root, x->canon, sizeof(x->canon))) continue;
+        if (x->keep[0][0] && sel_covers(x->keep[0], x->canon)) {
+            rep_msg(rep, RL_ERROR, "%s is inside the directory of the backups", x->root);
+            break;
+        }
+        ex_walk(x, "");
+    }
+    ok = x->src == h->nsrc && !x->fatal;
+    cat_close(&x->c);
+    *failed = x->failed;
+    *inuse = x->inuse;
+out:
+    if (x) { job_free(&x->job); mem_free(x); }
+    if (h2) mem_free(h2);
+    if (r) mem_free(r);
+    if (top) mem_free(top);
+    if (p) mem_free(p);
+    return ok;
+}
+
+/* Does the target touch the volume the system runs from? */
+static BOOL on_system(const RestoreOpts *o, const CatHdr *h)
+{
+    char sys[AB_PATHLEN], p[AB_PATHLEN];
+    CatRec *top;
+    UWORD i;
+    BOOL hit = FALSE;
+    if (!plat_sysvolume(sys, sizeof(sys))) return FALSE;
+    top = (CatRec *)mem_alloc(sizeof(CatRec));
+    if (!top) return TRUE;
+    for (i = 0; i < h->nsrc && !hit; i++) {
+        top->src = i;
+        if (o->to) ab_strlcpy(p, o->to, sizeof(p)); else dest_path(o, h, top, p, sizeof(p));
+        if (plat_fullpath(p, p, sizeof(p))) hit = sel_covers(sys, p);
+    }
+    mem_free(top);
+    return hit;
+}
+
+/* Has the file these contents already?  buf holds AB_CHUNK bytes. */
+static BOOL same_contents(const char *path, const PInfo *ex, const CatRec *r, UBYTE *buf, Report *rep)
+{
+    PFile *f;
+    ULONG crc = 0;
+    LONG n;
+    if (ex->type == REC_DIR || ex->size != r->size) return FALSE;
+    if (!r->size) return TRUE;
+    f = pf_open(path, PF_READ);
+    if (!f) return FALSE;
+    while ((n = pf_read(f, buf, (LONG)AB_CHUNK)) > 0) {
+        crc = ab_crc32(crc, buf, (ULONG)n);
+        if (rep_aborted(rep)) { n = -1; break; }         /* the caller's next check stops */
+    }
+    pf_close(f);
+    return n == 0 && crc == r->crc;
+}
+
+static BOOL same_attrs(const PInfo *ex, const CatRec *r)
+{
+    return ex->prot == r->prot && !ab_datecmp(&ex->date, &r->date) && !strcmp(ex->comment, r->comment) &&
+           ex->uid == r->uid && ex->gid == r->gid;
+}
+
+/* Beside path: the new version while it is being written. */
+static void temp_beside(const char *path, char *buf, ULONG size)
+{
+    ULONG l = (ULONG)(ab_basename(path) - path);
+    ab_strlcpy(buf, path, size);
+    if (l < size) buf[l] = 0;
+    if (l + 16 < size) strcpy(buf + l, "AmiBackup.new");
+}
+
 static LONG do_restore(const RestoreOpts *o, Report *rep)
 {
     Catalog c;
@@ -142,11 +372,18 @@ static LONG do_restore(const RestoreOpts *o, Report *rep)
     ULONG maxname = 107, srcmax[AB_MAXSRC];
     LONG rc, pass;
     ULONG err0 = rep ? rep->errors : 0;
+    BOOL exact = o->overwrite == OW_EXACT;
+    ULONG same = 0, inuse = 0, nrec[AB_MAXSRC];
+    UWORD *seenvol = NULL;                       /* exact: the last volume looked for, of each backup */
+    RestoreStats dummy, *st = o->st ? o->st : &dummy;
 
+    memset(st, 0, sizeof(*st));
+    memset(nrec, 0, sizeof(nrec));
     h = (CatHdr *)mem_alloc(sizeof(CatHdr));
     r = (CatRec *)mem_alloc(sizeof(CatRec));
     dest = (char *)mem_alloc(AB_PATHLEN * 2);
-    if (!h || !r || !dest) { rep_msg(rep, RL_ERROR, "Out of memory"); rc = RETURN_FAIL; goto out0; }
+    if (exact) seenvol = (UWORD *)mem_alloc(sizeof(UWORD) * AB_MAXBAK);
+    if (!h || !r || !dest || (exact && !seenvol)) { rep_msg(rep, RL_ERROR, "Out of memory"); rc = RETURN_FAIL; goto out0; }
     tmp = dest + AB_PATHLEN;
     if (!vr_init(&vr, o->jobdir)) { rep_msg(rep, RL_ERROR, "Out of memory"); rc = RETURN_FAIL; goto out0; }
     sel_init(&sel, o->sel, o->sel ? o->sel_default : TRUE);
@@ -163,14 +400,23 @@ static LONG do_restore(const RestoreOpts *o, Report *rep)
             for (n = 0; n < h->nsrc; n++)
                 srcmax[n] = (!o->to && plat_volinfo(h->src[n].spec, vn, sizeof(vn), &dt2, &bs) && old_ffs(dt2)) ? 30 : 107;
             if (o->to) {
-                if (!plat_mkdir(o->to)) { rep_msg(rep, RL_ERROR, "Cannot create %s", o->to); cat_close(&c); rc = RETURN_ERROR; goto out; }
+                if (!(exact && o->check_only) && !plat_mkdir(o->to)) { rep_msg(rep, RL_ERROR, "Cannot create %s", o->to); cat_close(&c); rc = RETURN_ERROR; goto out; }
                 if (plat_volinfo(o->to, vn, sizeof(vn), &dt2, &bs) && old_ffs(dt2)) maxname = 30;
             }
         }
         while ((n = cat_next(&c, r)) > 0) {
             if (rep_aborted(rep)) { rep_msg(rep, RL_ERROR, "Stopped"); cat_close(&c); rc = RETURN_ERROR; goto out; }
+            if (pass == 0 && r->src < h->nsrc) nrec[r->src]++;
             if (!selected(&sel, h, r)) continue;
             if (pass == 0) {
+                if (exact && r->type == REC_FILE && r->bref != BREF_NONE &&
+                    (r->bref >= h->nbak || seenvol[r->bref] != (UWORD)(r->vol + 1))) {
+                    if (!vr_havevol(&vr, h, r->bref, r->vol)) {
+                        rep_msg(rep, RL_ERROR, "An archive volume of this backup is missing (needed for %s). Nothing was changed", r->path);
+                        cat_close(&c); rc = RETURN_ERROR; goto out;
+                    }
+                    seenvol[r->bref] = (UWORD)(r->vol + 1);
+                }
                 ULONG ml = (!o->to && r->src < h->nsrc) ? srcmax[r->src] : maxname;
                 total++;
                 rep_count(rep, r->path, r->type == REC_FILE, r->type == REC_FILE ? r->size : 0);
@@ -226,8 +472,22 @@ static LONG do_restore(const RestoreOpts *o, Report *rep)
             {
                 PInfo ex;
                 PFile *f;
-                LONG e = VR_OK;
-                if (plat_examine(dest, &ex)) {
+                LONG e = VR_OK, err = 0;
+                BOOL there = plat_examine(dest, &ex), viatmp = exact && there;
+                if (viatmp) {
+                    rep_file(rep, dest, r->size);
+                    if (same_contents(dest, &ex, r, vr.out, rep)) {
+                        if (!same_attrs(&ex, r)) plat_setmeta(dest, r->prot, r->comment, &r->date, r->uid, r->gid);
+                        same++;
+                        rep_end(rep, RP_SKIP, r->size);
+                        continue;
+                    }
+                    if (rep && rep->stopped) {
+                        rep_msg(rep, RL_ERROR, "Stopped");
+                        cat_close(&c); rc = RETURN_ERROR; goto out;
+                    }
+                    temp_beside(dest, tmp, AB_PATHLEN);
+                } else if (there) {
                     if (o->overwrite == OW_NEVER || (o->overwrite == OW_OLDER && ab_datecmp(&ex.date, &r->date) >= 0)) {
                         rep_msg(rep, RL_DEBUG, "Exists, not replaced: %s", dest);
                         skipped++;
@@ -236,18 +496,50 @@ static LONG do_restore(const RestoreOpts *o, Report *rep)
                     }
                     plat_setprot(dest, 0);
                 }
+            again:
                 rep_file(rep, dest, r->size);
-                f = pf_open(dest, PF_WRITE);
+                f = pf_open(viatmp ? tmp : dest, PF_WRITE);
                 if (!f) {
                     char t[100];
                     plat_errtext(plat_ioerr(), t, sizeof(t));
                     rep_msg(rep, RL_ERROR, "Cannot create %s (%s)", dest, t);
+                    if (plat_ioerr() == ABERR_IN_USE) inuse++;
                     failed++;
                     rep_end(rep, RP_OTHER, r->size);
                     continue;
                 }
                 if (r->bref != BREF_NONE) e = vr_extract(&vr, h, r, f, rep);
+                if (e == VR_WRITE) err = plat_ioerr();
                 pf_close(f);
+                if (viatmp && e != VR_OK) {                              /* the old one stays */
+                    plat_delete(tmp);
+                    if (e == VR_WRITE && err == ABERR_DISK_FULL && plat_delete(dest)) {
+                        viatmp = FALSE;                                  /* no room for both */
+                        goto again;
+                    }
+                    if (e != VR_STOPPED) {
+                        rep_msg(rep, RL_ERROR, "%s: %s - not replaced", dest, vr_errtext(e));
+                        failed++;
+                        rep_end(rep, RP_OTHER, r->size);
+                        continue;
+                    }
+                    rep_msg(rep, RL_ERROR, "Stopped");
+                    cat_close(&c); rc = RETURN_ERROR; goto out;
+                }
+                if (viatmp) {
+                    BOOL gone = plat_delete(dest);
+                    if (!gone || !plat_rename(tmp, dest)) {
+                        char t[100];
+                        err = plat_ioerr();
+                        plat_errtext(err, t, sizeof(t));
+                        if (gone) rep_msg(rep, RL_ERROR, "Cannot rename %s to %s (%s)", tmp, dest, t);
+                        else { rep_msg(rep, RL_ERROR, "Cannot replace %s (%s)", dest, t); plat_delete(tmp); }
+                        if (err == ABERR_IN_USE) inuse++;
+                        failed++;
+                        rep_end(rep, RP_OTHER, r->size);
+                        continue;
+                    }
+                }
                 if (e == VR_STOPPED) {                                   /* no half files */
                     plat_delete(dest);
                     rep_msg(rep, RL_ERROR, "Stopped");
@@ -271,6 +563,16 @@ static LONG do_restore(const RestoreOpts *o, Report *rep)
         if (pass == 0) {
             rep_msg(rep, RL_INFO, "%lu object(s) selected", total);
             if (longnames) rep_msg(rep, RL_WARN, "%lu name(s) are too long for the target filesystem and will be skipped", longnames);
+            st->system = on_system(o, h);
+            if (exact) {
+                if (h->xpk[0] && !xpk_available()) {
+                    rep_msg(rep, RL_ERROR, "The backup is XPK packed, but xpkmaster.library is not available. Nothing was changed");
+                    rc = RETURN_ERROR; goto out;
+                }
+                if (!exact_delete(o, h, nrec, st, &failed, &inuse, rep)) { rc = RETURN_ERROR; goto out; }
+                rep_msg(rep, RL_INFO, o->check_only ? "Not in the backup, would be deleted: %lu files, %lu directories"
+                                                    : "Not in the backup, deleted: %lu files, %lu directories", st->delfiles, st->deldirs);
+            }
             if (o->check_only) { rc = longnames ? RETURN_WARN : RETURN_OK; goto out; }
             rep_run(rep, PRG_RESTORE);
         }
@@ -282,10 +584,21 @@ static LONG do_restore(const RestoreOpts *o, Report *rep)
         Link *l = links;
         BOOL ok;
         links = l->next;
+        if (exact && plat_readlink(l->path, l->type, dest, AB_PATHLEN)) {      /* right already? */
+            CatRec *t = r;
+            if (l->type == REC_SOFTLINK) ok = !strcmp(dest, l->target);
+            else {
+                t->src = l->src;
+                ab_strlcpy(t->path, l->target, sizeof(t->path));
+                dest_path(o, h, t, tmp, AB_PATHLEN);
+                ok = ab_stricmp(tmp, l->path) && plat_fullpath(tmp, tmp, AB_PATHLEN) && !ab_stricmp(dest, tmp);
+            }
+            if (ok) { same++; goto next; }
+        }
         if (l->type == REC_SOFTLINK) {
             ok = plat_makelink(l->path, l->target, TRUE);
             if (!ok && plat_ioerr() == ABERR_EXISTS) {
-                if (o->overwrite != OW_ALWAYS) { skipped++; goto next; }
+                if (o->overwrite < OW_ALWAYS) { skipped++; goto next; }
                 plat_delete(l->path);
                 ok = plat_makelink(l->path, l->target, TRUE);
             }
@@ -297,7 +610,7 @@ static LONG do_restore(const RestoreOpts *o, Report *rep)
             dest_path(o, h, &t, tmp, AB_PATHLEN);
             ok = plat_makelink(l->path, tmp, FALSE);
             if (!ok && plat_ioerr() == ABERR_EXISTS) {
-                if (o->overwrite != OW_ALWAYS) { skipped++; goto next; }
+                if (o->overwrite < OW_ALWAYS) { skipped++; goto next; }
                 plat_delete(l->path);
                 ok = plat_makelink(l->path, tmp, FALSE);
             }
@@ -317,6 +630,8 @@ static LONG do_restore(const RestoreOpts *o, Report *rep)
         ab_sizestr(bytes, s, sizeof(s));
         rep_msg(rep, RL_INFO, "Restored %lu files (%s), %lu directories, %lu links; %lu skipped, %lu failed",
                 files, s, ndirs, nlinks, skipped, failed);
+        if (exact) rep_msg(rep, RL_INFO, "%lu files and links were right already; %lu files and %lu directories deleted", same, st->delfiles, st->deldirs);
+        if (inuse) rep_msg(rep, RL_ERROR, "%lu object(s) were in use. Close all programs (or start without the Startup-Sequence) and restore again", inuse);
         rep_finish(rep);
     }
     rc = failed || (rep && rep->errors > err0) ? RETURN_ERROR : skipped ? RETURN_WARN : RETURN_OK;
@@ -325,6 +640,7 @@ out:
     while (links) { Link *l = links; links = l->next; mem_free(l->path); mem_free(l->target); mem_free(l); }
     vr_free(&vr);
 out0:
+    if (seenvol) mem_free(seenvol);
     if (h) mem_free(h);
     if (r) mem_free(r);
     if (dest) mem_free(dest);
@@ -440,6 +756,7 @@ LONG restore_run(const RestoreOpts *o, Report *rep)
     LONG rc;
     snprintf(what, sizeof(what), "%s of %s, backup %s, to %s", o->check_only ? "Restore check" : "Restore",
              ab_basename(o->jobdir), o->stamp ? o->stamp : "newest", o->to ? o->to : "the original places");
+    if (o->overwrite == OW_EXACT) ab_strlcpy(what + strlen(what), ", exact copy", sizeof(what) - strlen(what));
     opened = joblog_begin(o->jobdir, rep, what);
     rc = do_restore(o, rep);
     joblog_end(rep, opened);

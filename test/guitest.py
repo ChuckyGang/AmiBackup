@@ -19,6 +19,7 @@ with two "volumes" A and B (AMIBACKUP_ROOTS):
          before a resize or on another page are saved
   run 8  the main, restore and log windows resized, also while a backup and
          a restore run, and on small screens
+  run 10 an exact restore: Cancel at the warning changes nothing, then for real
   run 9  the selection tree, the directory picker and "Backups found"
          resized, also on small screens
 
@@ -41,6 +42,8 @@ MAIN_EDIT, MAIN_FULL, MAIN_INCR, MAIN_RESTORE = 3, 5, 6, 7
 ED_SELECT, ED_KEEP, ED_CATCHUP, ED_SAVE, ED_AFTER, ED_PAGE = 204, 221, 222, 223, 226, 228
 TREE_DONE = 406
 RS_FILES, RS_TO, RS_TOPICK, RS_RESTORE, RS_STOP, RS_CLOSE = 301, 303, 304, 307, 308, 309
+RS_OW = 305
+RS_TARGET, RS_CHECK = 302, 306
 RS_OTHER, FIND_LIST, FIND_OPEN = 310, 311, 312
 PICK_PATH = 407
 MAIN_IMPORT = 18
@@ -270,6 +273,32 @@ def main():
             print('FAIL trees %s rc %d, missing %s in %s, jobs %s\n%s%s' % (screen, r.returncode, missing, got, os.listdir(jobs9),
                                                                          r.stdout[-1500:], r.stderr[-3000:])); fails += 1
     shutil.rmtree(many)
+
+    # run 10: exact copy into the original places
+    S, dest10, jobs10 = (os.path.join(work, n) for n in ('S', 'dest10', 'jobs10'))
+    for d in (S, jobs10): os.makedirs(d)
+    open(os.path.join(S, 'one'), 'w').write('one')
+    open(os.path.join(jobs10, 'Sys.job'), 'w').write('Name=Sys\nDestination=%s\nSource=%s\n' % (dest10, S))
+    env10 = dict(env, AMIBACKUP_JOBS=jobs10, AMIBACKUP_SYS=S)
+    for screen in ('1024x768', '640x200'):
+        for answer, left in (('Cancel', ['new', 'one']), ('Cancel 2', ['new', 'one']), ('Restore and delete', ['one'])):
+            p10 = ['gadid %d' % MAIN_FULL]
+            if answer != 'Cancel': p10 = []
+            open(script, 'w').write('\n'.join(p10 + ['quit', '']))
+            if p10: subprocess.run([GUI], env=env10, capture_output=True, text=True, timeout=300)
+            open(os.path.join(S, 'new'), 'w').write('new')
+            p10 = ['gadid %d' % MAIN_RESTORE, 'gadid %d' % RS_TARGET] + ['gadid %d' % RS_OW] * 3 + shot('exact_' + screen)
+            p10 += ['gadid %d' % RS_RESTORE, 'expect 1 files and 0 directories'] + shot('exact_ask_' + screen)
+            p10 += ['gad ' + ('Cancel' if answer == 'Cancel' else 'Restore and delete')]
+            if answer != 'Cancel':
+                p10 += ['expect Close ALL programs'] + shot('exact_sys_' + screen)
+                p10 += ['gad ' + ('Cancel' if answer == 'Cancel 2' else 'All is closed, restore')]
+            if answer == 'Restore and delete': p10 += ['expect reset the Amiga now'] + shot('exact_done_' + screen) + ['gad OK']
+            p10 += ['gadid %d' % RS_CLOSE, 'quit', '']
+            open(script, 'w').write('\n'.join(p10))
+            r = subprocess.run([GUI], env=dict(env10, AMIBACKUP_GUI_SIZE=screen), capture_output=True, text=True, timeout=300)
+            if r.returncode != 0 or sorted(os.listdir(S)) != left:
+                print('FAIL exact %s %s rc %d, left %s\n%s' % (screen, answer, r.returncode, os.listdir(S), r.stdout[-1500:])); fails += 1
 
     jobdir = os.path.join(dest, 'Work')
     try:

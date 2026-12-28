@@ -1238,7 +1238,7 @@ struct Rest {
     struct List   *bl;
     LONG           cur, targetv, owv;
     char           tov[256], infotext[160];
-    char          *targetl[3], *owl[4];
+    char          *targetl[3], *owl[5];
 };
 
 static const LONG rest_labels[] = { MSG_RESTORE_TARGET, MSG_RESTORE_TO, MSG_RESTORE_OVERWRITE };
@@ -1278,7 +1278,7 @@ static ULONG rest_fit(struct Rest *r)
     struct Rest n = *r;
     struct Gadget *p;
     struct NewGadget ng;
-    WORD bh = g->fh + 4, rh = g->fh + 6, pad, nw, nh, iw, ih, x, y, cw, lbl, listh, b, off = g->busy;
+    WORD bh = g->fh + 4, rh = g->fh + 6, pad, nw, nh, iw, ih, x, y, cw, lbl, listh, b, owcw, off = g->busy;
     ULONG seen;
 
     if (w->Width == r->win_w && w->Height == r->win_h) return 0;
@@ -1298,6 +1298,9 @@ static ULONG rest_fit(struct Rest *r)
     x = (WORD)(w->BorderLeft + pad);
     cw = (WORD)(iw - 2 * pad);
     lbl = labelw(g, rest_labels, 3);
+    owcw = 22 * g->cw;                             /* the widest choice, and the cycle symbol */
+    for (b = 0; r->owl[b]; b++) owcw = wmax(owcw, textw(g, r->owl[b]) + 4 * g->cw);
+    if (owcw > cw - lbl) owcw = (WORD)(cw - lbl);
     n.gl = NULL;
     p = CreateContext(&n.gl);
     memset(&ng, 0, sizeof(ng));
@@ -1325,7 +1328,7 @@ static ULONG rest_fit(struct Rest *r)
                     GTST_String, (IPTR)r->tov, GTST_MaxChars, 255);
     p = mkat(p, &ng, BUTTON_KIND, GS(MSG_BTN_PICK), RID_TOPICK, PLACETEXT_IN, x + cw - b, y + 1, b, bh, 0, 0, 0, 0);
     y += rh + pad;
-    p = n.ow = mkat(p, &ng, CYCLE_KIND, GS(MSG_RESTORE_OVERWRITE), RID_OVERWRITE, PLACETEXT_LEFT, x + lbl, y, 22 * g->cw, bh,
+    p = n.ow = mkat(p, &ng, CYCLE_KIND, GS(MSG_RESTORE_OVERWRITE), RID_OVERWRITE, PLACETEXT_LEFT, x + lbl, y, owcw, bh,
                     GTCY_Labels, (IPTR)r->owl, GTCY_Active, r->owv);
     y += bh + pad;
     b = (WORD)((cw - 3 * pad) / 4);
@@ -1344,6 +1347,20 @@ static ULONG rest_fit(struct Rest *r)
     tag_set(r->bak, w, GTLV_Selected, (IPTR)r->cur);
     rest_bar(r);
     return seen;
+}
+
+/* The warning before an exact restore; TRUE: go on. */
+static BOOL ask_exact(struct Window *w, const char *where, const RestoreStats *st)
+{
+    char *q = (char *)AllocVec(1200, MEMF_PUBLIC | MEMF_CLEAR);
+    BOOL yes;
+    if (!q) return FALSE;
+    snprintf(q, 1200, GS(MSG_ASK_EXACT), where, st->delfiles, st->deldirs);
+    yes = ask(w, q, GS(MSG_ASK_EXACT_GADGETS)) == 1;
+    /* a requester of its own: together they are too high for an NTSC screen */
+    if (yes && st->system) yes = ask(w, GS(MSG_ASK_EXACT_SYSTEM), GS(MSG_ASK_EXACT_CLOSED)) == 1;
+    FreeVec(q);
+    return yes;
 }
 
 /* The backups of a job of this installation (jobname), or those in a job
@@ -1404,7 +1421,7 @@ static BOOL restore_window(struct Gui *g, const char *jobname, char *fromdir)
     r->g = g;
     r->bl = &bl;
     r->targetl[0] = GS(MSG_TARGET_ORIGINAL); r->targetl[1] = GS(MSG_TARGET_DIR);
-    r->owl[0] = GS(MSG_OW_NEVER); r->owl[1] = GS(MSG_OW_OLDER); r->owl[2] = GS(MSG_OW_ALWAYS);
+    r->owl[0] = GS(MSG_OW_NEVER); r->owl[1] = GS(MSG_OW_OLDER); r->owl[2] = GS(MSG_OW_ALWAYS); r->owl[3] = GS(MSG_OW_EXACT);
     r->targetv = 1;
     ab_strlcpy(r->tov, "RAM:Restored", sizeof(r->tov));
     snprintf(r->infotext, sizeof(r->infotext), "%s", GS(MSG_RESTORE_PICK));
@@ -1477,12 +1494,14 @@ static BOOL restore_window(struct Gui *g, const char *jobname, char *fromdir)
             case RID_CHECK:
             case RID_RESTORE: {
                 RestoreOpts o;
+                RestoreStats rst;
                 struct GRep gr;
+                BOOL exact = gad_cycle(r->ow, w) == OW_EXACT;
                 LONG rc, bi = l.n - 1 - r->cur;
-                char msg[200];
+                char msg[300];
                 BOOL original = gad_cycle(r->target, w) == 0;
                 if (r->cur < 0) break;
-                if (gad->GadgetID == RID_RESTORE && original) {
+                if (gad->GadgetID == RID_RESTORE && original && !exact) {
                     if (!ask(w, GS(MSG_ASK_ORIGINAL), GS(MSG_ASK_YESNO))) break;
                 }
                 memset(&o, 0, sizeof(o));
@@ -1494,10 +1513,34 @@ static BOOL restore_window(struct Gui *g, const char *jobname, char *fromdir)
                 o.to = original ? NULL : r->tov;
                 o.overwrite = gad_cycle(r->ow, w);
                 o.check_only = gad->GadgetID == RID_CHECK;
+                o.st = &rst;
                 grep_init(&gr, g);
                 rest_busygads(r);
                 busy(g, w, TRUE);
-                rc = restore_run(&o, &gr.r);
+                if (exact && !o.check_only) {        /* see what it would delete, and ask */
+                    o.check_only = TRUE;
+                    rc = restore_run(&o, &gr.r);
+                    o.check_only = FALSE;
+                    if (rc < RETURN_ERROR && !g->stop && !g->quit) {
+                        BOOL yes;
+                        busy(g, w, FALSE);
+                        yes = ask_exact(w, original ? GS(MSG_TARGET_ORIGINAL) : r->tov, &rst);
+                        if (!yes) {
+                            g->busyinfo = NULL;
+                            memset(g->busygads, 0, sizeof(g->busygads));
+                            xpk_close();
+                            set_status(g, "");
+                            snprintf(r->infotext, sizeof(r->infotext), GS(MSG_EXACT_CHECKED), rst.delfiles, rst.deldirs);
+                            tag_set(r->info, w, GTTX_Text, (IPTR)r->infotext);
+                            break;
+                        }
+                        grep_init(&gr, g);
+                        busy(g, w, TRUE);
+                        rc = restore_run(&o, &gr.r);
+                    }
+                } else {
+                    rc = restore_run(&o, &gr.r);
+                }
                 busy(g, w, FALSE);
                 g->busyinfo = NULL;
                 memset(g->busygads, 0, sizeof(g->busygads));
@@ -1505,8 +1548,12 @@ static BOOL restore_window(struct Gui *g, const char *jobname, char *fromdir)
                 if (g->stop && !g->quit) snprintf(msg, sizeof(msg), "%s", GS(MSG_DONE_STOPPED));
                 else snprintf(msg, sizeof(msg), GS(rc == RETURN_OK ? MSG_DONE_OK : rc == RETURN_WARN ? MSG_DONE_WARN : MSG_DONE_ERR),
                               gr.r.warnings, gr.r.errors);
+                if (exact && o.check_only && rc < RETURN_ERROR)
+                    snprintf(msg, sizeof(msg), GS(MSG_EXACT_CHECKED), rst.delfiles, rst.deldirs);
                 set_status(g, msg);
                 ab_strlcpy(r->infotext, msg, sizeof(r->infotext));
+                if (exact && !o.check_only && rst.system && rc < RETURN_ERROR)
+                    ab_strlcpy(msg + strlen(msg), GS(MSG_EXACT_RESET), sizeof(msg) - strlen(msg));
                 tag_set(r->info, w, GTTX_Text, (IPTR)r->infotext);
                 if (g->quit) done = TRUE;
                 else if (!o.check_only) tell(w, msg);

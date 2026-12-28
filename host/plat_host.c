@@ -246,6 +246,12 @@ BOOL plat_fullpath(const char *path, char *buf, LONG size)
     return TRUE;
 }
 
+BOOL plat_sysvolume(char *buf, LONG size)         /* for the tests */
+{
+    const char *s = getenv("AMIBACKUP_SYS");
+    return s && plat_fullpath(s, buf, size);
+}
+
 BOOL plat_exists(const char *path) { struct stat st; return stat(path, &st) == 0; }
 
 BOOL plat_mkdir(const char *path)

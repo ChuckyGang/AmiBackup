@@ -202,6 +202,15 @@ const char *vr_errtext(LONG code)
     }
 }
 
+BOOL vr_havevol(const VolReader *v, const CatHdr *h, UWORD bref, UWORD vol)
+{
+    char base[AB_STAMPLEN + 2], path[AB_PATHLEN];
+    if (bref >= h->nbak) return FALSE;
+    snprintf(base, sizeof(base), "%s-%c", h->bak[bref].stamp, h->bak[bref].type);
+    vol_path(path, sizeof(path), v->jobdir, base, vol);
+    return plat_exists(path);
+}
+
 LONG vr_extract(VolReader *v, const CatHdr *h, const CatRec *r, PFile *dest, Report *rep)
 {
     char base[AB_STAMPLEN + 2], path[AB_PATHLEN], magic[4];

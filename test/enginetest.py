@@ -463,6 +463,150 @@ def t_restore_options():
     rc, out = e.run(e.name, 'RESTORE', 'TO=' + os.path.join(e.root, 'ffs'), 'CHECK', env={'AMIBACKUP_DOSTYPE': '444F5301'})
     assert rc == 5 and 'too long' in out, out
 
+def t_deleted_log():
+    e = Env('gone'); base = e.src
+    for n in ('a', 'dir/x', 'dir/sub/y', 'dirt', 'keep/k', 'drop/d', 'z'):
+        write(os.path.join(base, n), n.encode())
+    e.job()
+    rc, out = e.run(e.name, 'FULL')
+    assert 'Since the last' not in out, out
+    os.remove(os.path.join(base, 'a')); os.remove(os.path.join(base, 'z'))
+    shutil.rmtree(os.path.join(base, 'dir'))
+    e.job(Exclude=[base + '/drop'])
+    e.later(days=1)
+    rc, out = e.run(e.name, 'INCREMENTAL')
+    assert rc == 0, out
+    for w in ('Deleted since the last backup: %s/a\n' % base, 'Deleted since the last backup: %s/z\n' % base,
+              'Deleted since the last backup: %s/dir (directory, 2 files)\n' % base,
+              'Since the last backup: 4 files and 2 directories deleted', '1 files are still there but no longer selected'):
+        assert w in out, (w, out)
+        assert w in open(os.path.join(e.jobdir, 'AmiBackup.log')).read(), w
+    assert out.count('Deleted since') == 3, out
+    e.later(days=1)                                 # told once
+    assert '0 files and 0 directories deleted' in e.run(e.name, 'INCREMENTAL')[1]
+    # a source that is away, or an unreadable directory, is not deleted
+    os.rename(base, base + '.away'); e.later(days=1)
+    rc, out = e.run(e.name, 'INCREMENTAL')
+    assert 'Deleted since' not in out and '0 files and 0 dir' in out, out
+    os.rename(base + '.away', base)
+    # a long list is cut
+    for i in range(130): write(os.path.join(base, 'many%03d' % i), b'm')
+    e.later(days=1); e.run(e.name, 'INCREMENTAL')
+    for i in range(130): os.remove(os.path.join(base, 'many%03d' % i))
+    e.later(days=1); rc, out = e.run(e.name, 'INCREMENTAL')
+    assert out.count('Deleted since the last backup: /') == 100 and ': 30 more' in out and '130 files and 0' in out, out
+
+def t_exact_restore():
+    e = Env('exact'); rng = random.Random(77)
+    fill_tree(e.src, rng)
+    e.dest = os.path.join(e.src, 'Backups')         # on the same disk
+    e.jobs = os.path.join(e.src, 'Prefs', 'AmiBackup'); os.makedirs(e.jobs)
+    write(os.path.join(e.src, 'private/secret'), b's')
+    write(os.path.join(e.src, 'x.bak'), b'bak')
+    e.job(Exclude=[e.src + '/private'], SkipFiles='.bak')
+    e.run(e.name, 'FULL')
+    def snap():
+        return {k: v for k, v in snapshot(e.src).items() if not k.startswith((b'Backups', b'Prefs'))}
+    want = snap()
+    sysenv = {'AMIBACKUP_SYS': e.src}
+    # nothing to do: nothing is written
+    ino = os.stat(os.path.join(e.src, 'big.bin')).st_ino
+    rc, out = e.run(e.name, 'RESTORE', 'ORIGINAL', 'EXACT', 'FORCE', env=sysenv)
+    assert rc == 0 and 'Restored 0 files' in out and 'deleted: 0 files, 0 dir' in out and 'reset the machine now' in out, out
+    assert os.stat(os.path.join(e.src, 'big.bin')).st_ino == ino and not diff(want, snap(), True)
+    def mess():
+        write(os.path.join(e.src, 'extra'), b'e')
+        write(os.path.join(e.src, 'newdir/deep/er/f'), b'f')
+        write(os.path.join(e.src, 'mixed/f'), b'f'); write(os.path.join(e.src, 'mixed/f.bak'), b'kept: the job skips .bak')
+        write(os.path.join(e.src, 'big.bin'), rnd_bytes(rng, 200000))     # same size
+        os.remove(os.path.join(e.src, 'packme.dat'))
+        setmeta(os.path.join(e.src, 'A.txt'), prot=0x05, comment='changed')
+        os.remove(os.path.join(e.src, 'A-b')); os.makedirs(os.path.join(e.src, 'A-b/in'))   # file -> directory
+        shutil.rmtree(os.path.join(e.src, 'EmptyDir')); write(os.path.join(e.src, 'EmptyDir'), b'file')
+        outside = os.path.join(e.root, 'outside'); write(os.path.join(outside, 'o'), b'o')
+        for l in ('dirlink', 'softlink'):
+            if os.path.lexists(os.path.join(e.src, l)): os.remove(os.path.join(e.src, l))
+            os.symlink(outside, os.path.join(e.src, l))
+        write(os.path.join(e.jobs, 'Other.job'), b'Name=Other\n')
+    mess()
+    before = snapshot(e.src); before.pop(b'Backups/Test/AmiBackup.log')
+    def unchanged():
+        now = snapshot(e.src); now.pop(b'Backups/Test/AmiBackup.log')
+        return diff(before, now, True)
+    # without FORCE, and with CHECK, it only tells
+    for args in (['EXACT'], ['EXACT', 'FORCE', 'CHECK']):
+        rc, out = e.run(e.name, 'RESTORE', 'ORIGINAL', *args, env=sysenv)
+        assert 'Would delete: %s/extra\n' % e.src in out and 'close ALL programs' in out, out
+        assert not unchanged(), unchanged()
+    assert e.run(e.name, 'RESTORE', 'ORIGINAL', 'EXACT', 'OVERWRITE=ALWAYS', ok=None)[0] == 10
+    # a missing volume, a damaged catalog or lost settings: hands off
+    jd = e.jobdir
+    vol = [n for n in os.listdir(jd) if n.endswith('.001')][0]; cat = [n for n in os.listdir(jd) if n.endswith('.cat')][0]
+    for n in (vol, 'Job'):
+        os.rename(os.path.join(jd, n), os.path.join(e.root, n))
+        rc, out = e.run(e.name, 'RESTORE', 'ORIGINAL', 'EXACT', 'FORCE', ok=None)
+        os.rename(os.path.join(e.root, n), os.path.join(jd, n))
+        assert rc == 10 and 'Nothing was changed' in out and not unchanged(), (n, out, unchanged())
+    good = open(os.path.join(jd, cat), 'rb').read()
+    st = os.stat(os.path.join(jd, cat)); k = good.index(b'readme.txt')
+    open(os.path.join(jd, cat), 'wb').write(good[:k] + b'X' + good[k + 1:])
+    rc, out = e.run(e.name, 'RESTORE', 'ORIGINAL', 'EXACT', 'FORCE', ok=None)
+    open(os.path.join(jd, cat), 'wb').write(good); os.utime(os.path.join(jd, cat), ns=(st.st_atime_ns, st.st_mtime_ns))
+    assert rc == 10 and 'catalog is damaged' in out and not unchanged(), (out, unchanged())
+    # only a part of it
+    rc, out = e.run(e.name, 'RESTORE', 'ORIGINAL', 'EXACT', 'FORCE', e.src + '/newdir')
+    assert not os.path.exists(e.src + '/newdir') and os.path.exists(e.src + '/extra'), out
+    # all
+    rc, out = e.run(e.name, 'RESTORE', 'ORIGINAL', 'EXACT', 'FORCE')
+    got = snap()
+    assert got.pop(b'mixed')[0] == 'dir' and got.pop(b'mixed/f.bak')
+    d = diff(want, got, True)
+    assert not d, (d, out)
+    assert 'Deleted: %s/extra\n' % e.src in open(os.path.join(jd, 'AmiBackup.log')).read()
+    assert os.path.exists(os.path.join(e.root, 'outside/o'))                    # links are not followed
+    assert os.path.exists(os.path.join(e.jobs, 'Other.job')) and len(catalogs(e)) == 1
+    # damaged data: the file that is there stays
+    write(os.path.join(e.src, 'big.bin'), b'still here')
+    v = bytearray(open(os.path.join(jd, vol), 'rb').read())
+    v[v.index(b'big.bin') + 5000] ^= 0xFF
+    open(os.path.join(jd, vol), 'wb').write(v)
+    rc, out = e.run(e.name, 'RESTORE', 'ORIGINAL', 'EXACT', 'FORCE', ok=None)
+    assert rc == 10 and 'not replaced' in out and open(os.path.join(e.src, 'big.bin'), 'rb').read() == b'still here', out
+    assert not os.path.exists(os.path.join(e.src, 'AmiBackup.new'))
+
+def t_exact_missing_source():
+    # a full backup made while a source was away must not empty it
+    e = Env('exactaway'); two = os.path.join(e.root, 'two')
+    write(os.path.join(e.src, 'a'), b'a')
+    e.job(sources=[e.src, two])
+    e.run(e.name, 'FULL')
+    write(os.path.join(two, 'precious'), b'p'); write(os.path.join(e.src, 'b'), b'b')
+    rc, out = e.run(e.name, 'RESTORE', 'ORIGINAL', 'EXACT', 'FORCE')
+    assert os.path.exists(two + '/precious') and not os.path.exists(e.src + '/b') and 'nothing is deleted there' in out, out
+
+def t_exact_fuzz():
+    rng = random.Random(4711)
+    for n in range(25):
+        e = Env('exactfuzz')
+        names = ['a', 'b', 'a b', 'a.b', 'a-b', 'aa', 'B2', 'c']
+        def grow(top, depth):
+            for x in rng.sample(names, rng.randrange(1, 6)):
+                p = os.path.join(top, x)
+                if os.path.lexists(p): continue
+                if depth and rng.random() < .5: os.makedirs(p); grow(p, depth - 1)
+                else: write(p, rnd_bytes(rng, rng.randrange(0, 40)))
+        grow(e.src, 3); e.job(); e.run(e.name, 'FULL')
+        want = snapshot(e.src)
+        for dp, ds, fs in os.walk(e.src, topdown=False):
+            for f in fs:
+                if rng.random() < .3: os.remove(os.path.join(dp, f))
+            for d in ds:
+                if rng.random() < .2: shutil.rmtree(os.path.join(dp, d))
+        grow(e.src, 3)
+        rc, out = e.run(e.name, 'RESTORE', 'ORIGINAL', 'EXACT', 'FORCE')
+        d = diff(want, snapshot(e.src))
+        assert not d, (n, d, out)
+
 def t_multi_source():
     e = Env('multi'); rng = random.Random(11)
     s1, s2 = os.path.join(e.root, 'one'), os.path.join(e.root, 'two')

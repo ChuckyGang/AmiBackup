@@ -12,24 +12,6 @@
 #include "ab.h"
 
 /* ---- one directory's entries --------------------------------------- */
-typedef struct PBlock { struct PBlock *next; ULONG used; } PBlock;
-#define PBLOCK_SIZE 8192
-
-typedef struct {
-    char  *name, *comment;
-    ULONG  size, prot;
-    ABDate date;
-    UWORD  uid, gid;
-    UBYTE  type;
-} DEnt;
-
-typedef struct {
-    DEnt   *e;
-    LONG    n, max;
-    PBlock *pool;
-    BOOL    nomem;
-} DList;
-
 static char *pool_str(DList *d, const char *s)
 {
     ULONG l = strlen(s) + 1;
@@ -50,7 +32,7 @@ static char *pool_str(DList *d, const char *s)
     }
 }
 
-static BOOL dlist_fn(void *ud, const PInfo *pi)
+BOOL dlist_fn(void *ud, const PInfo *pi)
 {
     DList *d = (DList *)ud;
     DEnt *e;
@@ -71,14 +53,14 @@ static BOOL dlist_fn(void *ud, const PInfo *pi)
     return TRUE;
 }
 
-static void dlist_free(DList *d)
+void dlist_free(DList *d)
 {
     while (d->pool) { PBlock *n = d->pool->next; mem_free(d->pool); d->pool = n; }
     if (d->e) mem_free(d->e);
     memset(d, 0, sizeof(*d));
 }
 
-static void dlist_sort(DList *d)                 /* Shell sort, gaps 3h+1 */
+void dlist_sort(DList *d)                 /* Shell sort, gaps 3h+1 */
 {
     LONG gap = 1, i, k;
     while (gap < d->n / 3) gap = gap * 3 + 1;
@@ -112,13 +94,63 @@ typedef struct {
     char         canon[AB_PATHLEN];        /* canonical source                  */
     char         jobcanon[AB_PATHLEN];     /* canonical job directory           */
     ULONG        tick;
+    BOOL         pr_valid, pr_used;        /* pr holds a record / met on disk */
+    char         gone[AB_PATHLEN];         /* the deleted directory we are in */
+    UWORD        gonesrc;
+    ULONG        gonein;                   /* files in it                     */
+    ULONG        gonelines;
 } BK;
+
+#define GONE_LINES 100                     /* of deleted objects, in the log  */
+
+static void gone_line(BK *b, const char *path, BOOL dir)
+{
+    char full[AB_PATHLEN];
+    b->gonelines++;
+    if (b->gonelines > GONE_LINES) return;
+    ab_join(full, sizeof(full), b->hdr->src[b->gonesrc].spec, path);
+    if (dir) rep_msg(b->rep, RL_INFO, "Deleted since the last backup: %s (directory, %lu files)", full, b->gonein);
+    else rep_msg(b->rep, RL_INFO, "Deleted since the last backup: %s", full);
+}
+
+static void gone_flush(BK *b)
+{
+    if (b->gone[0]) gone_line(b, b->gone, TRUE);
+    b->gone[0] = 0;
+    b->gonein = 0;
+}
+
+/* A record of the previous catalog that was not met on disk: deleted, or
+ * no longer selected.  The records of a directory follow it. */
+static void gone_rec(BK *b, const CatRec *p)
+{
+    ULONG l = strlen(b->gone);
+    BOOL dir = p->type == REC_DIR;
+    if (p->src >= b->hdr->nsrc) return;
+    if (l && p->src == b->gonesrc && !ab_strnicmp(p->path, b->gone, l) && p->path[l] == '/') {
+        if (dir) b->st->gonedirs++;
+        else { b->st->gonefiles++; b->gonein++; }
+        return;
+    }
+    gone_flush(b);
+    {
+        char full[AB_PATHLEN];
+        ab_join(full, sizeof(full), b->hdr->src[p->src].spec, p->path);
+        if (plat_exists(full)) { if (!dir) b->st->dropped++; return; }
+    }
+    b->gonesrc = p->src;
+    if (dir) { b->st->gonedirs++; ab_strlcpy(b->gone, p->path, sizeof(b->gone)); }
+    else { b->st->gonefiles++; gone_line(b, p->path, FALSE); }
+}
 
 static void prev_next(BK *b)
 {
     LONG rc;
     if (!b->prev_ok) return;
+    if (b->pr_valid && !b->pr_used) gone_rec(b, b->pr);
+    b->pr_used = FALSE;
     rc = cat_next(&b->prev, b->pr);
+    b->pr_valid = rc > 0;
     if (rc < 0) {
         rep_msg(b->rep, RL_WARN, "The previous catalog is damaged; files after this point are backed up again");
         b->prev_ok = FALSE;
@@ -132,7 +164,7 @@ static BOOL prev_seek(BK *b, UWORD src, const char *path)
 {
     while (b->prev_ok) {
         LONG c = ab_reccmp(b->pr->src, b->pr->path, src, path);
-        if (c == 0) return TRUE;
+        if (c == 0) { b->pr_used = TRUE; return TRUE; }
         if (c > 0) return FALSE;
         prev_next(b);
     }
@@ -156,6 +188,7 @@ static void carry_prev(BK *b, const char *rel)
         if (!cat_put(&b->cat, p)) { b->fatal = TRUE; rep_msg(b->rep, RL_ERROR, "Cannot write the catalog"); }
         if (p->type == REC_FILE) b->st->files++;
         rep_end(b->rep, RP_OTHER, 0);
+        b->pr_used = TRUE;
         prev_next(b);
     }
 }
@@ -300,6 +333,7 @@ static void do_entry(BK *b, const char *rel, const DEnt *e)
         char *t = canonchild;                      /* reuse as buffer */
         if (!plat_readlink(full, e->type, t, AB_PATHLEN)) {
             rep_msg(b->rep, RL_WARN, "Cannot read the link %s - skipped", full);
+            prev_seek(b, b->src, relchild);                /* not deleted */
             b->st->failed++;
             goto done;
         }
@@ -639,6 +673,12 @@ LONG backup_run(const Job *j, LONG mode, Report *rep, BackupStats *st)
         walk(b, "");
     }
 
+    if (!b->fatal) {
+        while (b->prev_ok) prev_next(b);           /* what was after the last object */
+        gone_flush(b);
+        if (b->gonelines > GONE_LINES)
+            rep_msg(rep, RL_INFO, "Deleted since the last backup: %lu more, not listed", b->gonelines - GONE_LINES);
+    }
     if (b->fatal) {
         cat_abort(&b->cat);
         plat_delete(path);
@@ -671,6 +711,10 @@ LONG backup_run(const Job *j, LONG mode, Report *rep, BackupStats *st)
         ab_sizestr(st->stored, s2, sizeof(s2));
         rep_msg(rep, RL_INFO, "Done: %lu files (%lu written, %lu unchanged), %lu directories, %lu links",
                 st->files, st->written, st->unchanged, st->dirs, st->links);
+        if (!b->full)
+            rep_msg(rep, RL_INFO, "Since the last backup: %lu files and %lu directories deleted", st->gonefiles, st->gonedirs);
+        if (st->dropped)
+            rep_msg(rep, RL_INFO, "%lu files are still there but no longer selected for the backup", st->dropped);
         rep_msg(rep, RL_INFO, "Read %s, stored %s in %ld volume(s) as %s-%c", s1, s2, (LONG)b->vw.vol, st->stamp, st->type);
         if (st->failed) rep_msg(rep, RL_INFO, "%lu object(s) could not be read (see above)", st->failed);
         rep_finish(rep);

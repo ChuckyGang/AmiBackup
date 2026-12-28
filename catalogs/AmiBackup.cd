@@ -566,3 +566,24 @@ Files: %lu checked (%s)
 MSG_PRG_PERSEC
 /s
 ;
+MSG_OW_EXACT
+Exact copy (deletes)
+;
+MSG_ASK_EXACT
+WARNING: this makes an exact copy of the backup in\n%s\n\n%lu files and %lu directories there that are NOT in\nthe backup will be DELETED, and files that differ are\nreplaced. This cannot be undone. The log lists them:\nuse "Check first" and "View log" to see it beforehand.
+;
+MSG_ASK_EXACT_SYSTEM
+WARNING: this is the disk your system is running from!\n\nClose ALL programs and ALL open files now, before you\ngo on. Files in use cannot be replaced or deleted.\n\nReset the Amiga when the restore is done.
+;
+MSG_ASK_EXACT_GADGETS
+Restore and delete|Cancel
+;
+MSG_ASK_EXACT_CLOSED
+All is closed, restore|Cancel
+;
+MSG_EXACT_CHECKED
+An exact copy would delete %lu files and %lu directories (see the log).
+;
+MSG_EXACT_RESET
+\n\nThe system disk was restored: reset the Amiga now.
+;

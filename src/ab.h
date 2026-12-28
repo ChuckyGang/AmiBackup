@@ -352,6 +352,8 @@ void  vr_free(VolReader *v);
 #define VR_WRITE     5      /* writing the restored file failed        */
 #define VR_NOXPK     6      /* data is packed, no xpkmaster.library    */
 #define VR_STOPPED   7      /* Stop / Ctrl-C during the file           */
+/* Is the volume there? */
+BOOL  vr_havevol(const VolReader *v, const CatHdr *h, UWORD bref, UWORD vol);
 LONG  vr_extract(VolReader *v, const CatHdr *h, const CatRec *r, PFile *dest, Report *rep);
 const char *vr_errtext(LONG code);
 
@@ -421,11 +423,37 @@ typedef struct {
     ULONG files, dirs, links;       /* in the snapshot              */
     ULONG written, unchanged;       /* files                        */
     ULONG skipped, failed;
+    ULONG gonefiles, gonedirs;      /* incremental: deleted since the last backup */
+    ULONG dropped;                  /* still there, but no longer selected */
     ABQ   raw;                      /* bytes read                   */
     ABQ   stored;                   /* bytes in the archive         */
     char  stamp[AB_STAMPLEN];
     UBYTE type;
 } BackupStats;
+
+/* One directory's entries: dlist_fn is a plat_scandir() callback (ud = a
+ * cleared DList), dlist_sort puts them in catalog order. */
+typedef struct PBlock { struct PBlock *next; ULONG used; } PBlock;
+#define PBLOCK_SIZE 8192
+
+typedef struct {
+    char  *name, *comment;
+    ULONG  size, prot;
+    ABDate date;
+    UWORD  uid, gid;
+    UBYTE  type;
+} DEnt;
+
+typedef struct {
+    DEnt   *e;
+    LONG    n, max;
+    PBlock *pool;
+    BOOL    nomem;
+} DList;
+
+BOOL  dlist_fn(void *ud, const PInfo *pi);
+void  dlist_free(DList *d);
+void  dlist_sort(DList *d);
 
 /* A backup with the job's scripts around it: ScriptBefore (a return code
  * of 10 or more cancels the backup), backup_run(), then ScriptAfter if the
@@ -443,6 +471,20 @@ BOOL  backup_full_due(const Job *j, const BakList *l, const ABDate *now);
 #define OW_NEVER  0
 #define OW_OLDER  1
 #define OW_ALWAYS 2
+#define OW_EXACT  3              /* and delete what the backup does not have */
+
+/* OW_EXACT makes the target the same as the backup.  Before anything is
+ * changed the whole catalog is read and every archive volume looked for.
+ * Objects that are not in the backup are deleted, except those the job
+ * leaves out (its Exclude rules, skip list and size limit), those not
+ * selected for this restore, the backups themselves and the job settings.
+ * A file with the right contents is left alone; another one is replaced
+ * only when its new version is completely written.  With check_only it
+ * lists what it would delete. */
+typedef struct {
+    ULONG delfiles, deldirs;     /* deleted, or with check_only: to be deleted */
+    BOOL  system;                /* the target is (on) the volume of SYS:      */
+} RestoreStats;
 
 typedef struct {
     const char *jobdir;
@@ -453,6 +495,7 @@ typedef struct {
     const char *to;              /* NULL = original places             */
     LONG        overwrite;
     BOOL        check_only;      /* pre-flight only                    */
+    RestoreStats *st;            /* filled in, may be NULL             */
 } RestoreOpts;
 
 LONG  restore_run(const RestoreOpts *o, Report *rep);
