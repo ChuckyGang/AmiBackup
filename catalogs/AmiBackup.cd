@@ -180,7 +180,7 @@ MSG_ED_MAXKB
 Skip over KB
 ;
 MSG_ED_XPK
-Compression
+XPK compression
 ;
 MSG_XPK_NONE
 None
@@ -628,4 +628,13 @@ No set is older than the %ld to keep.
 ;
 MSG_PRUNE_FAILED
 Not everything could be deleted - see the log.
+;
+MSG_XPK_NONE_NEEDS
+None (needs XPK)
+;
+MSG_XPK_MISSING
+%s (missing)
+;
+MSG_XPK_NEEDED
+Compression needs XPK, and no XPK packer was found here.\n\nInstall xpkmaster.library and at least one packer, such\nas NUKE or SQSH. They are on Aminet: look for xpk_User.\nThen open this window again.\n\nWithout XPK, backups are made uncompressed. To restore a\npacked backup, XPK and the same packer are needed too.
 ;

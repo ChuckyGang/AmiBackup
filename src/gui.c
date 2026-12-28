@@ -609,6 +609,8 @@ typedef struct {
     char           xpknames[40][6];
     char          *xpklabels[42];
     LONG           nxpk;
+    char           xpkmiss[40];           /* label of a method that is not installed */
+    BOOL           noxpk;                 /* there is no packer at all */
 } Ed;
 
 /* the summary list: the sources, each followed by its exceptions */
@@ -1032,13 +1034,17 @@ static BOOL edit_job(struct Gui *g, const char *name)
     e->pagel[0] = (char *)GS(MSG_ED_PAGE1); e->pagel[1] = (char *)GS(MSG_ED_PAGE2);
     e->pagel[2] = (char *)GS(MSG_ED_PAGE3); e->pagel[3] = (char *)GS(MSG_ED_PAGE4);
     e->xpklabels[0] = GS(MSG_XPK_NONE);
+    xpk_close();                          /* look again: it may be installed by now */
     e->nxpk = xpk_methods(e->xpknames, 40);
+    e->noxpk = e->nxpk == 0;
+    if (e->noxpk) e->xpklabels[0] = GS(MSG_XPK_NONE_NEEDS);
     {
         LONG have = -1;
         for (i = 0; i < e->nxpk; i++) { e->xpklabels[i + 1] = e->xpknames[i]; if (!ab_stricmp(e->xpknames[i], j->xpk)) have = i; }
         if (j->xpk[0] && have < 0 && e->nxpk < 40) {           /* method not installed: keep it */
             ab_strlcpy(e->xpknames[e->nxpk], j->xpk, 6);
-            e->xpklabels[e->nxpk + 1] = e->xpknames[e->nxpk];
+            snprintf(e->xpkmiss, sizeof(e->xpkmiss), GS(MSG_XPK_MISSING), j->xpk);
+            e->xpklabels[e->nxpk + 1] = e->xpkmiss;
             e->nxpk++;
         }
         e->xpklabels[e->nxpk + 1] = NULL;
@@ -1073,6 +1079,9 @@ static BOOL edit_job(struct Gui *g, const char *name)
                 if (!ed_layout(e, w, &done)) e->page = was;
                 break;
             }
+            case EID_XPK:
+                if (e->noxpk) tell(w, GS(MSG_XPK_NEEDED));
+                break;
             case EID_DESTPICK: {
                 char p[256];
                 if (pick_drawer(g, GS(MSG_ASL_DEST), gad_string(e->gd.str[ES_DEST]), p, sizeof(p)))

@@ -395,7 +395,7 @@ BOOL plat_daemon_running(void)
 BOOL plat_daemon_stop(void) { return FALSE; }
 
 /* ---- "XPK": RLE method TEST ---------------------------------------- */
-BOOL xpk_available(void) { return TRUE; }
+BOOL xpk_available(void) { return !getenv("AMIBACKUP_NOXPK"); }        /* test knob: as if not installed */
 void xpk_close(void) {}
 
 LONG xpk_pack(const char *method, const UBYTE *in, ULONG inlen, UBYTE *out, ULONG outsize, ULONG *outlen)
@@ -433,7 +433,7 @@ void xpk_errtext(LONG code, char *buf, LONG size) { snprintf(buf, (size_t)size, 
 
 LONG xpk_methods(char names[][6], LONG max)
 {
-    if (max < 1) return 0;
+    if (max < 1 || !xpk_available()) return 0;
     strcpy(names[0], "TEST");
     return 1;
 }

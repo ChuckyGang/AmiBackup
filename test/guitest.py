@@ -21,6 +21,7 @@ with two "volumes" A and B (AMIBACKUP_ROOTS):
          a restore run, and on small screens
   run 10 an exact restore: Cancel at the warning changes nothing, then for real
   run 11 Prune...: tick backups, those built on them follow; Mark old sets
+  run 12 no XPK installed: the compression gadget says what is needed
   run 9  the selection tree, the directory picker and "Backups found"
          resized, also on small screens
 
@@ -44,6 +45,7 @@ ED_SELECT, ED_KEEP, ED_CATCHUP, ED_SAVE, ED_AFTER, ED_PAGE = 204, 221, 222, 223,
 TREE_DONE = 406
 RS_FILES, RS_TO, RS_TOPICK, RS_RESTORE, RS_STOP, RS_CLOSE = 301, 303, 304, 307, 308, 309
 RS_OW = 305
+ED_XPK = 207
 RS_TARGET, RS_CHECK = 302, 306
 RS_OTHER, FIND_LIST, FIND_OPEN = 310, 311, 312
 PICK_PATH = 407
@@ -329,6 +331,19 @@ def main():
         r = subprocess.run([GUI], env=dict(env11, AMIBACKUP_GUI_SIZE=screen), capture_output=True, text=True, timeout=300)
         if r.returncode != 0 or stamps() != left:
             print('FAIL prune %s rc %d, left %s, expected %s\n%s%s' % (screen, r.returncode, stamps(), left, r.stdout[-1500:], r.stderr[-1500:])); fails += 1
+
+    # run 12: compression without XPK: says what is needed; a method that is missing stays in the job
+    jobs12 = os.path.join(work, 'jobs12')
+    os.makedirs(jobs12)
+    for screen, method, steps in (('1024x768', '', ['gadid %d' % ED_XPK]), ('1024x768', 'NUKE', []), ('640x200', '', ['gadid %d' % ED_PAGE, 'gadid %d' % ED_XPK])):
+        open(os.path.join(jobs12, 'X.job'), 'w').write('Name=X\nDestination=%s\nSource=%s\nCompression=%s\n' % (dest, A, method))
+        p12 = ['gadid %d' % MAIN_EDIT] + shot('xpk_%s%s' % (screen, method)) + steps
+        if steps: p12 += ['expect needs XPK'] + shot('xpk_ask_' + screen) + ['gad OK']
+        open(script, 'w').write('\n'.join(p12 + ['gadid %d' % ED_SAVE, 'quit', '']))
+        r = subprocess.run([GUI], env=dict(env, AMIBACKUP_JOBS=jobs12, AMIBACKUP_GUI_SIZE=screen, AMIBACKUP_NOXPK='1'), capture_output=True, text=True, timeout=300)
+        got = [l for l in open(os.path.join(jobs12, 'X.job')).read().splitlines() if l.startswith('Compression=')]
+        if r.returncode != 0 or (got or ['Compression='])[0] != 'Compression=' + method:
+            print('FAIL xpk %s %s rc %d, %s\n%s' % (screen, method, r.returncode, got, r.stdout[-1500:])); fails += 1
 
     jobdir = os.path.join(dest, 'Work')
     try:
