@@ -167,7 +167,7 @@ $(program).info: support/icon.png support/icon_sel.png support/icon_old.png supp
 # The scheduler's project icon for WBStartup: Default Tool = where AmiBackup is.
 out/AmiBackup-Scheduler.info: support/scheduler.png support/scheduler_sel.png support/icon_old.png support/make_icon.py
 	$(info Generating $@)
-	@python3 support/make_icon.py $@ --image scheduler --project Work:Tools/AmiBackup --tooltypes SCHEDULER "CX_POPKEY=ctrl alt b" "(CX_POPUP=YES)"
+	@python3 support/make_icon.py $@ --image scheduler --project Work:Tools/AmiBackup --tooltypes SCHEDULER DONOTWAIT "CX_POPKEY=ctrl alt b" "(CX_POPUP=YES)"
 
 ifeq ($(NEED_ELF2HUNK),1)
 

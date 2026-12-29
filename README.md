@@ -182,7 +182,7 @@ know where that is.
 > or rename AmiBackup later. To check it: reset, open AmiBackup, and the line
 > at the bottom must say "The scheduler is running."
 
-The icon's tooltypes are `SCHEDULER`, `CX_POPKEY=ctrl alt b` and `(CX_POPUP=YES)`
+The icon's tooltypes are `SCHEDULER`, `DONOTWAIT`, `CX_POPKEY=ctrl alt b` and `(CX_POPUP=YES)`
 (remove the brackets to open the status window at every boot). Or add
 this line to `S:User-Startup` instead, also with the path of your AmiBackup:
 
